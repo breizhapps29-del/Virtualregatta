@@ -309,6 +309,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       </div>
 
       <div class="verdict" id="dVerdict"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="dVerdictIco" d="M4 12.5l5 5L20 6.5"></path></svg><div><div class="vt" id="dVerdictT">Pas encore de route</div><div class="vs" id="dVerdictS">Fais le point avec une capture du jeu.</div></div></div>
+      <div class="verdict chg" id="dSailWarn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"></path></svg><div><div class="vt">Coupe la voile auto</div><div class="vs" id="dSailWarnS"></div></div></div>
 
       <div class="bcards">
         <div class="bcard"><div class="blab">Prochaine manœuvre</div><div class="bcv" id="dMan">—</div><div class="bcs" id="dManSub"></div></div>
@@ -3738,7 +3739,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '62';
+const VERSION = '63';
 const TABS = ['course', 'carte', 'route', 'reglages'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4060,6 +4061,27 @@ function renderRefs(pc) {
 
 /* ---------- Tableau de course ---------- */
 // Tableau Passerelle : instruments (dernière capture lue, sinon la route), verdict, prochaine manœuvre, prochain repère, retards.
+// Repère sur les 48 prochaines heures le premier passage où, dans plus de 22 nœuds, une petite variation du vent
+// (±3 nds, ±6°) change la meilleure voile : la voile auto du jeu y ferait des allers-retours coûteux.
+function sailFlipRisk(r) {
+  if (!r || !r.steps) return null;
+  const now = Date.now(), best = (a, w) => { let b = null; for (const s of sailSpeeds(a, w)) if (!b || s[1] > b[1]) b = s; return b ? b[0] : 0; };
+  let cur = null;
+  for (const S of r.steps) {
+    const ta = atT(S.t0).getTime(), tb = S.t1 != null ? atT(S.t1).getTime() : ta;
+    if (tb < now) continue;
+    if (ta > now + 48 * 3600e3) break;
+    const votes = {};
+    if (S.tws >= 22) for (const da of [-6, -3, 0, 3, 6]) for (const dw of [-3, -1.5, 0, 1.5, 3]) { const b = best(Math.min(180, Math.abs(S.twa) + da), Math.max(0, S.tws + dw)); votes[b] = (votes[b] || 0) + 1; }
+    if (Object.keys(votes).length > 1) {
+      if (!cur) cur = { t0: Math.max(now, ta), t1: tb, votes: {}, wmax: 0 }; else cur.t1 = tb;
+      for (const k in votes) cur.votes[k] = (cur.votes[k] || 0) + votes[k]; cur.wmax = Math.max(cur.wmax, S.tws);
+    } else if (cur) break;
+  }
+  if (!cur) return null;
+  const ks = Object.entries(cur.votes).sort((a, b) => b[1] - a[1]).map(e => SAIL_LIST[e[0] - 1].name);
+  return { ...cur, sail: ks[0], pair: ks.length > 2 ? ks.slice(0, -1).join(', ') + ' et ' + ks[ks.length - 1] : ks[0] + ' et ' + ks[1] };
+}
 function updateBridge(pc) {
   const ms = raceMs(), now = Date.now(), r = results[selected] && results[selected].ok ? results[selected] : null;
   if (racing() && ms !== null && ms <= now) $('#dChronoLab').textContent = 'Jour ' + (Math.floor((now - ms) / 86400e3) + 1) + ' de ta tentative';
@@ -4095,6 +4117,10 @@ function updateBridge(pc) {
   else if ((r.keep || r.posedNow) && awayUntil() && eta && eta < awayUntil()) { V.classList.add('chg'); vt.textContent = 'Ajoute des bouées'; vs.textContent = 'Tes bouées s\'arrêtent à ' + hourFmt.format(new Date(eta)) + ', avant ton retour de ' + hourFmt.format(new Date(awayUntil())) + '. Mets la route à jour.'; ico.setAttribute('d', 'M12 7v6M12 16.5v.5'); }
   else if (r.keep || r.posedNow) { V.classList.add('ok'); vt.textContent = r.keep ? 'Garde tes bouées' : 'Bouées à jour'; vs.textContent = eta ? 'Elles tiennent jusqu\'à ' + clockFmt.format(new Date(eta)) + '.' : 'Rien à changer dans le jeu.'; ico.setAttribute('d', 'M4 12.5l5 5L20 6.5'); }
   else { vt.textContent = 'Route à jour'; vs.textContent = 'Pose les bouées de l\'onglet Route, puis touche « J\'ai posé ces bouées ».'; ico.setAttribute('d', 'M6 21V4M6 4h11l-3 4 3 4H6'); }
+  // Voile auto : là où deux voiles se valent dans du vent fort, le jeu en changerait sans arrêt et viderait l'énergie.
+  const sw = sailFlipRisk(r), swEl = $('#dSailWarn'); swEl.hidden = !sw;
+  if (sw) $('#dSailWarnS').textContent = (sw.t0 <= now + 600e3 ? 'Jusqu\'à ' + hourFmt.format(new Date(sw.t1)) : 'De ' + clockFmt.format(new Date(sw.t0)) + ' à ' + hourFmt.format(new Date(sw.t1)))
+    + ', ' + sw.pair + ' se valent dans ' + Math.round(sw.wmax) + ' nds de vent : le jeu changerait de voile sans arrêt, et chaque changement coûte beaucoup d\'énergie. Mets le ' + sw.sail + ' à la main, puis remets l\'auto après.';
   // Prochaine manœuvre
   let man = null;
   if (r && r.view) for (let i = 1; i < r.view.length; i++) { const L = r.view[i], P = r.view[i - 1]; if (atT(L.t0).getTime() <= now) continue; const tk = Math.sign(P.twaAvg) !== Math.sign(L.twaAvg), sl = P.sail !== L.sail; if (tk || sl) { man = { L, tk, sl }; break; } }
