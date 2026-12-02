@@ -2379,7 +2379,7 @@ $('#shotFile').addEventListener('change', async ev => {
       done.push('position ' + fmtDMS(got.pos.lat, 'N', 'S') + ' ' + fmtDMS(got.pos.lon, 'E', 'O') + (isLand(got.pos.lat, got.pos.lon) ? ' (sur terre ?)' : ''));
     }
     if (got.twd != null) { $('#qDir').value = Math.round(got.twd); $('#qSpd').value = got.wTws; done.push('vent du ' + Math.round(got.twd) + '° à ' + String(got.wTws).replace('.', ',') + ' nds'); }
-    else if (got.tws != null) { $('#qSpd').value = got.tws; done.push('vent ' + String(got.tws).replace('.', ',') + ' nds' + (got.twa ? ' à ' + got.twa.deg + '° ' + got.twa.side : '')); }
+    else if (got.tws != null) { done.push('vent ' + String(got.tws).replace('.', ',') + ' nds' + (got.twa ? ' à ' + got.twa.deg + '° ' + got.twa.side : '')); }
     if (got.bs != null) done.push('vitesse ' + String(got.bs).replace('.', ',') + ' nds');
     if (!done.length) { msg.classList.add('err'); msg.textContent = 'Rien de lisible sur cette capture. Prends la vue 3D ou la carte en entier, sans recadrer.'; return; }
     if (got.spd) showSpeed();
@@ -2801,7 +2801,8 @@ async function refreshAll() {
     // Relevé du vent du jeu saisi avec la position : il corrige la prévision avant le calcul.
     const qd = $('#qDir').value.trim(), qs = $('#qSpd').value.trim();
     let qNote = '';
-    if (qd || qs) {
+    // La force seule ne suffit pas à caler le vent : sans la direction, on ne s'en sert pas (et on ne le signale pas comme une erreur).
+    if (qd && qs) {
       const err = addReading(num(qd), num(qs), START, state.posAt && Date.now() - state.posAt < 6 * 3600e3 ? (state.posAt - grid.t0) / 3600e3 : nowT());
       if (err) qNote = 'Relevé de vent non pris en compte : ' + err;
       else { $('#qDir').value = ''; $('#qSpd').value = ''; showCal(); qNote = 'Relevé de vent ajouté (' + cal.n + ' en tout).'; }
@@ -3739,7 +3740,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '63';
+const VERSION = '64';
 const TABS = ['course', 'carte', 'route', 'reglages'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
