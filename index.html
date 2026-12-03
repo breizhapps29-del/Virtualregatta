@@ -2267,19 +2267,19 @@ async function decodeShot(file) {
   const r = { img, W: img.naturalWidth || img.width, H: img.naturalHeight || img.height };
   shotCache.set(file, r); return r;
 }
-async function prepShot(file, box) {
+async function prepShot(file, box, thr = 150) {
   const { img, W, H } = await decodeShot(file);
   const sx = Math.round(box[0] * W), sy = Math.round(box[1] * H), sw = Math.round(box[2] * W), sh = Math.round(box[3] * H);
   const k = Math.min(2, 2600 / sw), cv = document.createElement('canvas'); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k);
   const c = cv.getContext('2d'); c.drawImage(img, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
   const d = c.getImageData(0, 0, cv.width, cv.height), p = d.data;
-  for (let i = 0; i < p.length; i += 4) { const g = Math.max(p[i], p[i + 1], p[i + 2]); const v = g > 150 ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = v; }
+  for (let i = 0; i < p.length; i += 4) { const g = Math.max(p[i], p[i + 1], p[i + 2]); const v = g > thr ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = v; }
   c.putImageData(d, 0, 0);
   return { cv, W, H, k, sx, sy };
 }
 // Lecture d'une petite zone de l'écran, sur une seule ligne et avec un jeu de caractères limité.
-async function readZone(w, file, box, chars) {
-  const z = await prepShot(file, box);
+async function readZone(w, file, box, chars, thr) {
+  const z = await prepShot(file, box, thr);
   await w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: chars });
   const { data } = await w.recognize(z.cv);
   await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' });
@@ -2329,7 +2329,11 @@ async function readShot(file, say) {
   if (en) { const v = parseInt(en.t, 10); if (v <= 100) out.energy = v; }
   // Zones précises (disposition de l'écran du jeu sur téléphone), plus fiables que la lecture d'ensemble.
   const DIG = '0123456789';
-  { const t = await readZone(w, file, [0.47, 0.895, 0.24, 0.07], DIG + '°NSEWO\'"- '); const q = parsePosText(t); if (q) out.pos = { ...q, txt: t }; }
+  // La position : plusieurs essais (zone exacte, zone élargie, autre seuil, texte de toute l'image), car un chiffre ou le tiret sautent parfois.
+  for (const [box, thr] of [[[0.47, 0.895, 0.24, 0.07], 150], [[0.44, 0.88, 0.3, 0.1], 150], [[0.47, 0.895, 0.24, 0.07], 120], [[0.47, 0.895, 0.24, 0.07], 185]]) {
+    const t = await readZone(w, file, box, DIG + '°NSEWO\'"- ', thr); const q = parsePosText(t); if (q) { out.pos = { ...q, txt: t }; break; }
+  }
+  if (!out.pos) for (const line of data.text.split('\n')) { const q = /[NS]/i.test(line) && /[EWO]/i.test(line) ? parsePosText(line) : null; if (q) { out.pos = { ...q, txt: line }; break; } }
   const isMap = !out.pos;
   if (isMap) {
     const et = await readZone(w, file, [0.074, 0.05, 0.036, 0.055], DIG); const e = parseInt(et.replace(/\D/g, ''), 10); if (e >= 0 && e <= 100) out.energy = e;
@@ -3742,7 +3746,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '67';
+const VERSION = '68';
 const TABS = ['course', 'carte', 'route', 'reglages'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
