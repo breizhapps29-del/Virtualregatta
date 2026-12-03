@@ -2288,7 +2288,7 @@ async function readZone(w, file, box, chars) {
 // Position écrite « 07°S 04'01" - 030°W 14'01" » : les apostrophes sont souvent mal lues, on se fie aux chiffres et aux lettres.
 function parsePosText(t) {
   const s = t.toUpperCase().replace(/O(?=\d)|(?<=\d)O/g, '0').replace(/\s+/g, '');
-  const m = /(\d{1,3})°?([NS]|(?<=°)5)([^-–—~]*)[-–—~]+0?(\d{1,3})°?([EWO])(.*)$/.exec(s); if (!m) return null;
+  const m = /(\d{1,3})°?([NS]|(?<=°)5)([^-–—~]*?)[-–—~]*0?(\d{1,3})°?([EWO])(.*)$/.exec(s); if (!m) return null;   // le tiret entre les deux est parfois mal lu
   if (m[2] === '5') m[2] = 'S';
   const ms = d => { d = d.replace(/\D/g, ''); if (d.length < 3) return null; return d.length === 4 ? [+d.slice(0, 2), +d.slice(2, 4)] : d.length === 3 ? [+d.slice(0, 2), +d.slice(2) * 10] : [+d.slice(0, 2), +d.slice(3, 5)]; };
   const a = ms(m[3]), b = ms(m[6]); if (!a || !b) return null;
@@ -3742,7 +3742,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '66';
+const VERSION = '67';
 const TABS = ['course', 'carte', 'route', 'reglages'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
