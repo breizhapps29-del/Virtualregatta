@@ -2106,11 +2106,15 @@ const nowT = () => (Date.now() - grid.t0) / 3600e3;
 function fmtDur(h) { const m = Math.round(h * 60); return Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0'); }
 function fmtDays(h) { const d = Math.floor(h / 24); return d ? d + ' j ' + Math.round(h - d * 24) + ' h' : fmtDur(h); }
 const num = v => { const x = parseFloat(String(v).replace(',', '.')); return isFinite(x) ? x : NaN; };
+// Une longitude peut dépasser 180° quand la route fait le tour du monde : on l'affiche toujours entre 180° O et 180° E.
+const wrapLon = v => ((v + 180) % 360 + 360) % 360 - 180;
 function fmtDMS(v, pos, neg) {
+  if (pos === 'E') v = wrapLon(v);
   const a = Math.abs(v), tot = Math.round(a * 3600), d = Math.floor(tot / 3600), m = Math.floor((tot % 3600) / 60), s = tot % 60;
   return d + '°' + String(m).padStart(2, '0') + '\'' + String(s).padStart(2, '0') + '" ' + (v >= 0 ? pos : neg);
 }
 function fmtDM(v, pos, neg) {
+  if (pos === 'E') v = wrapLon(v);
   const a = Math.abs(v), tot = Math.round(a * 60), d = Math.floor(tot / 60), m = tot % 60;
   return d + '°' + String(m).padStart(2, '0') + '\' ' + (v >= 0 || tot === 0 ? pos : neg);
 }
@@ -3746,7 +3750,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '68';
+const VERSION = '69';
 const TABS = ['course', 'carte', 'route', 'reglages'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
