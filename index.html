@@ -242,6 +242,11 @@ details > * + *{margin-top:12px}
 .brows{gap:8px}.brow{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:.88rem;color:var(--soft)}
 .brow b{font-family:var(--font-display);font-size:1.4rem;font-weight:700;color:var(--bad);white-space:nowrap}
 .brow b.ahead{color:var(--stbd)}.brow b.mid{color:var(--accent)}
+.reslist{display:flex;flex-direction:column;gap:10px}
+.rescard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:4px}
+.rescard h3{margin:0;font-size:1rem}.rescard .rt{font-family:var(--font-display);font-size:1.6rem;font-weight:700}
+.rescard .rs{color:var(--soft);font-size:.9rem}.rescard .rbest{color:var(--stbd);font-weight:700}.rescard .slow{color:var(--bad)}
+.rescard .row{margin-top:4px}.rescard button{padding:6px 12px;min-height:36px}
 /* Gros bouton « Faire le point », au-dessus des onglets, sur l'onglet Course */
 .fab{position:fixed;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) + 10px);z-index:19;max-width:688px;margin:0 auto;
   height:56px;border:0;border-radius:var(--r);background:var(--accent);color:var(--accent-fg);font-family:var(--font-display);font-weight:700;font-size:1.3rem;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 6px 18px rgba(0,0,0,.35)}
@@ -249,7 +254,7 @@ details > * + *{margin-top:12px}
 body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) + 86px)}
 /* Barre d'onglets, fixée en bas comme dans une appli */
 .tabs{
-  position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(4,1fr);
+  position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(5,1fr);
   background:var(--surface);border-top:1px solid var(--line);
   padding-bottom:env(safe-area-inset-bottom,0px);
   padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);
@@ -314,6 +319,11 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <div class="bcards">
         <div class="bcard"><div class="blab">Prochaine manœuvre</div><div class="bcv" id="dMan">—</div><div class="bcs" id="dManSub"></div></div>
         <div class="bcard"><div class="blab" id="dMarkLab">Prochain repère</div><div class="bcv" id="dMark">—</div><div class="bcs" id="dMarkSub"></div></div>
+      </div>
+
+      <div class="bcard brows" id="dMine" hidden>
+        <div class="brow"><span>Sur ton record</span><b id="dMineV">—</b></div>
+        <div class="bcs" id="dMineSub"></div>
       </div>
 
       <div class="bcard brows">
@@ -635,6 +645,29 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
     </div>
     <p class="hint" id="about"></p>
   </section>
+
+  <section class="tab" id="tab-resultats" hidden>
+    <div class="block">
+      <h2>Mes courses finies</h2>
+      <p class="hint">Quand tu refais une course de la liste, ton meilleur temps devient le temps à battre : l'écran Course affiche ton avance ou ton retard d'après l'arrivée prévue.</p>
+      <div id="resList" class="reslist"></div>
+    </div>
+    <div class="block">
+      <h2 id="resFormTitle">Ajouter une course finie</h2>
+      <div class="panel">
+        <label class="f"><span>Course</span><select id="resCourse"></select></label>
+        <label class="f" id="resNameWrap" hidden><span>Nom de la course</span><input id="resName" type="text" placeholder="Par exemple : Vendée Arctique"></label>
+        <label class="f"><span>Temps de course</span><input id="resDur" type="text" inputmode="text" placeholder="4j 16h 49m 05s"></label>
+        <div class="row">
+          <label class="f" style="flex:1"><span>Classement</span><input id="resRank" type="number" inputmode="numeric" min="1" placeholder="5569"></label>
+          <label class="f" style="flex:1"><span>Participants</span><input id="resTotal" type="number" inputmode="numeric" min="1" placeholder="20800"></label>
+        </div>
+        <label class="f"><span>Date d'arrivée</span><input id="resDate" type="date"></label>
+        <div class="row"><button type="button" class="primary" id="resSave">Enregistrer</button><button type="button" id="resCancel" hidden>Annuler</button></div>
+        <p class="status" id="resMsg"></p>
+      </div>
+    </div>
+  </section>
 </div>
 
 <button type="button" class="fab" id="fab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>Faire le point avec une capture</button>
@@ -643,6 +676,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
   <button type="button" data-tab="carte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5zM9 4v13.5M15 6.5V20"/></svg>Carte</button>
   <button type="button" data-tab="route"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 4.5l11 3.5-11 3.5"/></svg>Route</button>
   <button type="button" data-tab="reglages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Réglages</button>
+  <button type="button" data-tab="resultats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11M3 20v-7h6M15 20v-5h6v5M2 20h20"/></svg>Résultats</button>
 </nav>
 
 <script>
@@ -3750,14 +3784,15 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '69';
-const TABS = ['course', 'carte', 'route', 'reglages'];
+const VERSION = '70';
+const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
   TABS.forEach(k => { $('#tab-' + k).hidden = k !== name; });
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (push !== false && location.hash !== '#' + name) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
   if (name === 'carte') drawMap();
+  if (name === 'resultats') renderResults();
   $('#fab').hidden = name !== 'course' || !racing(); document.body.classList.toggle('oncourse', !$('#fab').hidden);
   window.scrollTo(0, 0);
 }
@@ -4139,6 +4174,18 @@ function updateBridge(pc) {
     { const hh = (atT(man.L.t0).getTime() - now) / 3600e3; $('#dMan').textContent = 'dans ' + (hh >= 24 ? fmtDays(hh) : fmtDur(hh)); }
     $('#dManSub').textContent = (man.tk ? (Math.abs(man.L.twaAvg) < 90 ? 'Virement' : 'Empannage') + ', cap ' + Math.round(man.L.hdg) + '°' : 'Passe au ' + man.L.sail) + (man.tk && man.sl ? ', ' + man.L.sail : '') + ' à ' + hourFmt.format(atT(man.L.t0));
   } else { $('#dMan').textContent = '—'; $('#dManSub').textContent = r ? 'Aucune sur la route calculée.' : ''; }
+  // Ton record sur cette course (onglet Résultats) : avance ou retard d'après l'arrivée prévue.
+  { const best = bestResult(COURSE_ID), ms0 = raceMs(), arr = r && r.ok !== false ? atT(r.arrT).getTime() : null, el = $('#dMine');
+    const toFinish = state.preset === COURSE.defPreset && !state.next;
+    el.hidden = !best;
+    if (best) {
+      if (arr && ms0 !== null && arr > ms0 && toFinish) {
+        const h = (arr - ms0) / 3600e3, d = h - best.dur, v = $('#dMineV');
+        v.textContent = Math.abs(d) < 1 / 60 ? 'à égalité' : fmtHM(Math.abs(d)) + (d < 0 ? ' d\'avance' : ' de retard'); v.className = d < 0 ? 'ahead' : '';
+        $('#dMineSub').textContent = 'Arrivée prévue en ' + fmtJHM(h) + ', ton meilleur temps : ' + fmtJHM(best.dur) + (best.rank ? ' (' + best.rank.toLocaleString('fr-FR') + 'e)' : '') + '.';
+      } else { $('#dMineV').textContent = fmtJHM(best.dur); $('#dMineV').className = 'mid'; $('#dMineSub').textContent = 'Ton meilleur temps. L\'avance ou le retard s\'affichent quand la route va jusqu\'à l\'arrivée.'; }
+    }
+  }
   // Prochain repère
   if (COURSE.noRecord) {
     $('#dMarkLab').textContent = 'Arrivée prévue';
@@ -4158,6 +4205,74 @@ function updateBridge(pc) {
   lab('dRecLab', pc ? pc.rec : 0, 'le record'); lab('dAvgLab', pc ? pc.avg : 0, 'la moyenne');
   if (pc) { const at = 'à ta position de ' + hourFmt.format(new Date(pc.at)); $('#dRecSub').textContent = 'Sodebo Ultim 3, ' + at; $('#dAvgSub').textContent = 'les 4 records précédents, ' + at; }
 }
+// ---- Résultats : courses finies, rangées dans le téléphone, communes à toutes les courses ----
+const RES_KEY = 'routage-resultats-v1';
+const fmtHM = h => { const m = Math.round(h * 60); return m < 60 ? m + ' min' : (m >= 1440 ? fmtJHM(h) : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0')); };
+function loadResults() {
+  try { const s = localStorage.getItem(RES_KEY); if (s) return JSON.parse(s); } catch (e) {}
+  // Premières courses, d'après ce que tu m'as envoyé.
+  return [
+    { id: 'r1', course: 'imoca', name: 'The IMOCA Race', boat: 'IMOCA', date: '', dur: 4 * 24 + 2 + 14 / 60, rank: 5540, total: 23786 },
+    { id: 'r2', course: 'miami', name: 'Grand Tack Offshore : Miami Run', boat: 'Class40', date: '2026-12-05', dur: 4 * 24 + 16 + 49 / 60 + 5 / 3600, rank: 5569, total: 20800 }
+  ];
+}
+function saveResults(L) { try { localStorage.setItem(RES_KEY, JSON.stringify(L)); } catch (e) {} }
+function bestResult(cid) { return loadResults().filter(x => x.course === cid && x.dur > 0).sort((a, b) => a.dur - b.dur)[0] || null; }
+// « 4j 16h 49m 05s », « 4 j 16 h 49 », « 98:14 » ou « 4.5 » (jours)
+function parseDur(s) {
+  s = String(s || '').toLowerCase().replace(',', '.').trim(); if (!s) return NaN;
+  const m = /^(?:(\d+)\s*j)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*(?:m|min|mn)?)?\s*(?:(\d+)\s*s)?$/.exec(s);
+  if (m && (m[1] || m[2] || m[3])) return (+m[1] || 0) * 24 + (+m[2] || 0) + (+m[3] || 0) / 60 + (+m[4] || 0) / 3600;
+  const c = /^(\d+):(\d{1,2})(?::(\d{1,2}))?$/.exec(s); if (c) return +c[1] + +c[2] / 60 + (+c[3] || 0) / 3600;
+  return NaN;
+}
+const COURSE_LABEL = { jv: ['Trophée Jules Verne', 'Ultim'], rhum: ['Route du Rhum', 'Ultim'], imoca: ['The IMOCA Race', 'IMOCA'], tcl: ['Transat Café L\'Or', 'Ultim'], miami: ['Grand Tack Offshore : Miami Run', 'Class40'] };
+let resEdit = null;
+function fillResForm(x) {
+  resEdit = x ? x.id : null;
+  $('#resFormTitle').textContent = x ? 'Modifier ' + x.name : 'Ajouter une course finie';
+  $('#resCourse').value = x ? (x.course || 'autre') : COURSE_ID; $('#resNameWrap').hidden = $('#resCourse').value !== 'autre';
+  $('#resName').value = x && !x.course ? x.name : ''; $('#resDur').value = x ? fmtJHM(x.dur).replace(/ j /, 'j ').replace(/ h /, 'h ') + 'm' : '';
+  $('#resRank').value = x && x.rank ? x.rank : ''; $('#resTotal').value = x && x.total ? x.total : ''; $('#resDate').value = x ? x.date || '' : new Date().toISOString().slice(0, 10);
+  $('#resCancel').hidden = !x; $('#resMsg').textContent = '';
+}
+function renderResults() {
+  const sel = $('#resCourse');
+  if (!sel.options.length) { Object.entries(COURSE_LABEL).forEach(([k, v]) => sel.append(new Option(v[0] + ' (' + v[1] + ')', k))); sel.append(new Option('Une autre course', 'autre')); fillResForm(null); }
+  const L = loadResults(), box = $('#resList'); box.textContent = '';
+  if (!L.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Aucune course enregistrée pour l\'instant.'; box.append(p); return; }
+  const best = {}; L.forEach(x => { const k = x.course || x.name; if (!best[k] || x.dur < best[k].dur) best[k] = x; });
+  [...L].sort((a, b) => (b.date || '').localeCompare(a.date || '')).forEach(x => {
+    const k = x.course || x.name, n = L.filter(y => (y.course || y.name) === k).length, c = document.createElement('div'); c.className = 'rescard';
+    const h = document.createElement('h3'); h.textContent = x.name + (x.boat ? ' · ' + x.boat : ''); c.append(h);
+    const tm = document.createElement('div'); tm.className = 'rt'; tm.textContent = fmtJHM(x.dur); c.append(tm);
+    const s = document.createElement('div'); s.className = 'rs';
+    const parts = [];
+    if (x.rank) parts.push(x.rank.toLocaleString('fr-FR') + 'e' + (x.total ? ' sur ' + x.total.toLocaleString('fr-FR') + ', dans les ' + Math.max(1, Math.round(100 * x.rank / x.total)) + ' % de tête' : ''));
+    if (x.date) parts.push('arrivé le ' + dayFmt.format(new Date(x.date + 'T12:00')));
+    s.textContent = parts.join(' · '); c.append(s);
+    if (n > 1) { const b = document.createElement('div'); b.className = 'rs ' + (best[k] === x ? 'rbest' : 'slow'); b.textContent = best[k] === x ? 'Ton record sur cette course' : fmtHM(x.dur - best[k].dur) + ' de plus que ton record'; c.append(b); }
+    const row = document.createElement('div'); row.className = 'row';
+    const ed = document.createElement('button'); ed.type = 'button'; ed.textContent = 'Modifier'; ed.addEventListener('click', () => { fillResForm(x); $('#resFormTitle').scrollIntoView({ behavior: 'smooth' }); });
+    const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Supprimer';
+    del.addEventListener('click', () => { if (del.dataset.sure) { saveResults(loadResults().filter(y => y.id !== x.id)); renderResults(); updateDash(); } else { del.dataset.sure = '1'; del.textContent = 'Confirmer la suppression'; } });
+    row.append(ed, del); c.append(row); box.append(c);
+  });
+}
+$('#resCourse').addEventListener('change', () => { $('#resNameWrap').hidden = $('#resCourse').value !== 'autre'; });
+$('#resCancel').addEventListener('click', () => fillResForm(null));
+$('#resSave').addEventListener('click', () => {
+  const cid = $('#resCourse').value, dur = parseDur($('#resDur').value), msg = $('#resMsg');
+  const name = cid === 'autre' ? $('#resName').value.trim() : COURSE_LABEL[cid][0], boat = cid === 'autre' ? '' : COURSE_LABEL[cid][1];
+  if (!name) { msg.className = 'status err'; msg.textContent = 'Donne un nom à la course.'; return; }
+  if (!(dur > 0)) { msg.className = 'status err'; msg.textContent = 'Écris le temps comme dans le jeu, par exemple 4j 16h 49m 05s.'; return; }
+  const rank = parseInt($('#resRank').value, 10) || null, total = parseInt($('#resTotal').value, 10) || null;
+  if (rank && total && rank > total) { msg.className = 'status err'; msg.textContent = 'Le classement dépasse le nombre de participants.'; return; }
+  const L = loadResults(), x = { id: resEdit || 'r' + Date.now(), course: cid === 'autre' ? '' : cid, name, boat, date: $('#resDate').value, dur, rank, total };
+  const i = L.findIndex(y => y.id === x.id); if (i >= 0) L[i] = x; else L.push(x);
+  saveResults(L); fillResForm(null); renderResults(); updateDash();
+  msg.className = 'status'; msg.textContent = 'Enregistré : ' + name + ' en ' + fmtJHM(dur) + '.';
+});
 function updateDash() {
   updateRunNote();
   const ms = raceMs(), big = $('#dChrono'), sub = $('#dChronoSub');
