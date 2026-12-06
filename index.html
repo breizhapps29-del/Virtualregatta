@@ -657,7 +657,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <div class="panel">
         <label class="f"><span>Course</span><select id="resCourse"></select></label>
         <label class="f" id="resNameWrap" hidden><span>Nom de la course</span><input id="resName" type="text" placeholder="Par exemple : Vendée Arctique"></label>
-        <label class="f"><span>Temps de course</span><input id="resDur" type="text" inputmode="text" placeholder="4j 16h 49m 05s"></label>
+        <label class="f"><span>Temps de course (facultatif si tu as le classement)</span><input id="resDur" type="text" inputmode="text" placeholder="4j 16h 49m 05s"></label>
         <div class="row">
           <label class="f" style="flex:1"><span>Classement</span><input id="resRank" type="number" inputmode="numeric" min="1" placeholder="5569"></label>
           <label class="f" style="flex:1"><span>Participants</span><input id="resTotal" type="number" inputmode="numeric" min="1" placeholder="20800"></label>
@@ -3784,7 +3784,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '70';
+const VERSION = '71';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4232,7 +4232,7 @@ function fillResForm(x) {
   resEdit = x ? x.id : null;
   $('#resFormTitle').textContent = x ? 'Modifier ' + x.name : 'Ajouter une course finie';
   $('#resCourse').value = x ? (x.course || 'autre') : COURSE_ID; $('#resNameWrap').hidden = $('#resCourse').value !== 'autre';
-  $('#resName').value = x && !x.course ? x.name : ''; $('#resDur').value = x ? fmtJHM(x.dur).replace(/ j /, 'j ').replace(/ h /, 'h ') + 'm' : '';
+  $('#resName').value = x && !x.course ? x.name : ''; $('#resDur').value = x && x.dur > 0 ? fmtJHM(x.dur).replace(/ j /, 'j ').replace(/ h /, 'h ') + 'm' : '';
   $('#resRank').value = x && x.rank ? x.rank : ''; $('#resTotal').value = x && x.total ? x.total : ''; $('#resDate').value = x ? x.date || '' : new Date().toISOString().slice(0, 10);
   $('#resCancel').hidden = !x; $('#resMsg').textContent = '';
 }
@@ -4241,17 +4241,17 @@ function renderResults() {
   if (!sel.options.length) { Object.entries(COURSE_LABEL).forEach(([k, v]) => sel.append(new Option(v[0] + ' (' + v[1] + ')', k))); sel.append(new Option('Une autre course', 'autre')); fillResForm(null); }
   const L = loadResults(), box = $('#resList'); box.textContent = '';
   if (!L.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Aucune course enregistrée pour l\'instant.'; box.append(p); return; }
-  const best = {}; L.forEach(x => { const k = x.course || x.name; if (!best[k] || x.dur < best[k].dur) best[k] = x; });
+  const best = {}; L.forEach(x => { const k = x.course || x.name; if (x.dur > 0 && (!best[k] || x.dur < best[k].dur)) best[k] = x; });
   [...L].sort((a, b) => (b.date || '').localeCompare(a.date || '')).forEach(x => {
-    const k = x.course || x.name, n = L.filter(y => (y.course || y.name) === k).length, c = document.createElement('div'); c.className = 'rescard';
+    const k = x.course || x.name, n = L.filter(y => (y.course || y.name) === k && y.dur > 0).length, c = document.createElement('div'); c.className = 'rescard';
     const h = document.createElement('h3'); h.textContent = x.name + (x.boat ? ' · ' + x.boat : ''); c.append(h);
-    const tm = document.createElement('div'); tm.className = 'rt'; tm.textContent = fmtJHM(x.dur); c.append(tm);
+    const tm = document.createElement('div'); tm.className = 'rt'; tm.textContent = x.dur > 0 ? fmtJHM(x.dur) : 'Temps non connu'; c.append(tm);
     const s = document.createElement('div'); s.className = 'rs';
     const parts = [];
     if (x.rank) parts.push(x.rank.toLocaleString('fr-FR') + 'e' + (x.total ? ' sur ' + x.total.toLocaleString('fr-FR') + ', dans les ' + Math.max(1, Math.round(100 * x.rank / x.total)) + ' % de tête' : ''));
-    if (x.date) parts.push('arrivé le ' + dayFmt.format(new Date(x.date + 'T12:00')));
+    if (x.date) { const dd = new Date(x.date + 'T12:00'); parts.push('arrivé le ' + dayFmt.format(dd) + (dd.getFullYear() !== new Date().getFullYear() ? ' ' + dd.getFullYear() : '')); }
     s.textContent = parts.join(' · '); c.append(s);
-    if (n > 1) { const b = document.createElement('div'); b.className = 'rs ' + (best[k] === x ? 'rbest' : 'slow'); b.textContent = best[k] === x ? 'Ton record sur cette course' : fmtHM(x.dur - best[k].dur) + ' de plus que ton record'; c.append(b); }
+    if (n > 1 && x.dur > 0) { const b = document.createElement('div'); b.className = 'rs ' + (best[k] === x ? 'rbest' : 'slow'); b.textContent = best[k] === x ? 'Ton record sur cette course' : fmtHM(x.dur - best[k].dur) + ' de plus que ton record'; c.append(b); }
     const row = document.createElement('div'); row.className = 'row';
     const ed = document.createElement('button'); ed.type = 'button'; ed.textContent = 'Modifier'; ed.addEventListener('click', () => { fillResForm(x); $('#resFormTitle').scrollIntoView({ behavior: 'smooth' }); });
     const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Supprimer';
@@ -4265,13 +4265,15 @@ $('#resSave').addEventListener('click', () => {
   const cid = $('#resCourse').value, dur = parseDur($('#resDur').value), msg = $('#resMsg');
   const name = cid === 'autre' ? $('#resName').value.trim() : COURSE_LABEL[cid][0], boat = cid === 'autre' ? '' : COURSE_LABEL[cid][1];
   if (!name) { msg.className = 'status err'; msg.textContent = 'Donne un nom à la course.'; return; }
-  if (!(dur > 0)) { msg.className = 'status err'; msg.textContent = 'Écris le temps comme dans le jeu, par exemple 4j 16h 49m 05s.'; return; }
   const rank = parseInt($('#resRank').value, 10) || null, total = parseInt($('#resTotal').value, 10) || null;
+  // Le temps peut manquer (une vieille course dont le jeu ne garde que le classement) : il faut alors au moins le classement.
+  if ($('#resDur').value.trim() && !(dur > 0)) { msg.className = 'status err'; msg.textContent = 'Écris le temps comme dans le jeu, par exemple 4j 16h 49m 05s, ou laisse la case vide.'; return; }
+  if (!(dur > 0) && !rank) { msg.className = 'status err'; msg.textContent = 'Donne au moins le temps ou le classement.'; return; }
   if (rank && total && rank > total) { msg.className = 'status err'; msg.textContent = 'Le classement dépasse le nombre de participants.'; return; }
-  const L = loadResults(), x = { id: resEdit || 'r' + Date.now(), course: cid === 'autre' ? '' : cid, name, boat, date: $('#resDate').value, dur, rank, total };
+  const L = loadResults(), x = { id: resEdit || 'r' + Date.now(), course: cid === 'autre' ? '' : cid, name, boat, date: $('#resDate').value, dur: dur > 0 ? dur : null, rank, total };
   const i = L.findIndex(y => y.id === x.id); if (i >= 0) L[i] = x; else L.push(x);
   saveResults(L); fillResForm(null); renderResults(); updateDash();
-  msg.className = 'status'; msg.textContent = 'Enregistré : ' + name + ' en ' + fmtJHM(dur) + '.';
+  msg.className = 'status'; msg.textContent = 'Enregistré : ' + name + (dur > 0 ? ' en ' + fmtJHM(dur) : ', ' + rank.toLocaleString('fr-FR') + 'e') + '.';
 });
 function updateDash() {
   updateRunNote();
