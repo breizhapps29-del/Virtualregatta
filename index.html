@@ -3784,7 +3784,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '71';
+const VERSION = '72';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -3792,7 +3792,7 @@ function showTab(name, push) {
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (push !== false && location.hash !== '#' + name) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
   if (name === 'carte') drawMap();
-  if (name === 'resultats') renderResults();
+  if (name === 'resultats') renderResTab();
   $('#fab').hidden = name !== 'course' || !racing(); document.body.classList.toggle('oncourse', !$('#fab').hidden);
   window.scrollTo(0, 0);
 }
@@ -4236,7 +4236,7 @@ function fillResForm(x) {
   $('#resRank').value = x && x.rank ? x.rank : ''; $('#resTotal').value = x && x.total ? x.total : ''; $('#resDate').value = x ? x.date || '' : new Date().toISOString().slice(0, 10);
   $('#resCancel').hidden = !x; $('#resMsg').textContent = '';
 }
-function renderResults() {
+function renderResTab() {
   const sel = $('#resCourse');
   if (!sel.options.length) { Object.entries(COURSE_LABEL).forEach(([k, v]) => sel.append(new Option(v[0] + ' (' + v[1] + ')', k))); sel.append(new Option('Une autre course', 'autre')); fillResForm(null); }
   const L = loadResults(), box = $('#resList'); box.textContent = '';
@@ -4255,7 +4255,7 @@ function renderResults() {
     const row = document.createElement('div'); row.className = 'row';
     const ed = document.createElement('button'); ed.type = 'button'; ed.textContent = 'Modifier'; ed.addEventListener('click', () => { fillResForm(x); $('#resFormTitle').scrollIntoView({ behavior: 'smooth' }); });
     const del = document.createElement('button'); del.type = 'button'; del.textContent = 'Supprimer';
-    del.addEventListener('click', () => { if (del.dataset.sure) { saveResults(loadResults().filter(y => y.id !== x.id)); renderResults(); updateDash(); } else { del.dataset.sure = '1'; del.textContent = 'Confirmer la suppression'; } });
+    del.addEventListener('click', () => { if (del.dataset.sure) { saveResults(loadResults().filter(y => y.id !== x.id)); renderResTab(); updateDash(); } else { del.dataset.sure = '1'; del.textContent = 'Confirmer la suppression'; } });
     row.append(ed, del); c.append(row); box.append(c);
   });
 }
@@ -4272,7 +4272,7 @@ $('#resSave').addEventListener('click', () => {
   if (rank && total && rank > total) { msg.className = 'status err'; msg.textContent = 'Le classement dépasse le nombre de participants.'; return; }
   const L = loadResults(), x = { id: resEdit || 'r' + Date.now(), course: cid === 'autre' ? '' : cid, name, boat, date: $('#resDate').value, dur: dur > 0 ? dur : null, rank, total };
   const i = L.findIndex(y => y.id === x.id); if (i >= 0) L[i] = x; else L.push(x);
-  saveResults(L); fillResForm(null); renderResults(); updateDash();
+  saveResults(L); fillResForm(null); renderResTab(); updateDash();
   msg.className = 'status'; msg.textContent = 'Enregistré : ' + name + (dur > 0 ? ' en ' + fmtJHM(dur) : ', ' + rank.toLocaleString('fr-FR') + 'e') + '.';
 });
 function updateDash() {
