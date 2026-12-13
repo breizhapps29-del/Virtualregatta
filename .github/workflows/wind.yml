@@ -1,0 +1,43 @@
+name: Vent GFS
+# Toutes les heures : si une nouvelle prévision GFS complète est sortie, on la découpe et on la publie sur la branche « wind ».
+on:
+  schedule:
+    - cron: '25 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Republier même si la prévision est déjà publiée'
+        required: false
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: wind
+  cancel-in-progress: false
+jobs:
+  wind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pygrib requests
+      - name: Prévision déjà publiée
+        run: curl -sf "https://raw.githubusercontent.com/${{ github.repository }}/wind/manifest.json" -o prev.json || echo '{}' > prev.json
+      - name: Téléchargement et découpage
+        id: gfs
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+        run: python tools/gfs_wind.py prev.json out
+      - name: Publication sur la branche wind
+        if: steps.gfs.outputs.new == 'true'
+        run: |
+          cd out
+          git init -q -b wind
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Vent GFS $(python3 -c 'import json;print(json.load(open("manifest.json"))["id"])')"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" wind

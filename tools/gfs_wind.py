@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Vent GFS 0,25° de la NOAA, découpé pour l'appli de routage.
+
+Lancé par .github/workflows/wind.yml. Cherche la dernière prévision GFS complète (jusqu'à 384 h) sur le
+dépôt public de la NOAA (AWS), télécharge seulement le vent à 10 m (UGRD/VGRD) de chaque échéance, et écrit :
+
+  <run>/c1.bin.gz          grille à 1° sur toute la zone, échéances 0-120 h (chaque heure) puis 123-384 h (toutes les 3 h)
+  <run>/f/<lat>_<lon>.bin.gz  tuiles de 10° x 10° à 0,25° (41 x 41 points), échéances 0-72 h, chaque heure
+  manifest.json            description des fichiers et heure de la prévision
+
+Valeurs : entiers 16 bits petit-boutiste, en dixièmes de nœud, ordre [échéance][u puis v][latitude croissante][longitude croissante].
+u et v sont les composantes du vent vers lequel il souffle (convention météo des fichiers GRIB : u vers l'est, v vers le nord).
+
+Usage : gfs_wind.py manifeste_precedent.json dossier_de_sortie
+"""
+import concurrent.futures as cf
+import datetime as dt
+import gzip
+import json
+import os
+import sys
+import tempfile
+import time
+
+import numpy as np
+import pygrib
+import requests
+
+BASE = 'https://noaa-gfs-bdp-pds.s3.amazonaws.com'
+KN = 1.943844
+LAT0, LAT1, LON0, LON1 = -70, 70, -85, 25          # Atlantique : Transat, Route du Rhum, retour du Jules Verne
+HOURS = list(range(0, 121)) + list(range(123, 385, 3))
+FINE_H = 72                                        # tuiles fines : 0 à 72 h
+TILE = 10
+
+S = requests.Session()
+
+
+def url(run, fh, idx=False):
+    d, h = run.strftime('%Y%m%d'), run.strftime('%H')
+    return f'{BASE}/gfs.{d}/{h}/atmos/gfs.t{h}z.pgrb2.0p25.f{fh:03d}' + ('.idx' if idx else '')
+
+
+def get(u, **kw):
+    for k in range(5):
+        try:
+            r = S.get(u, timeout=60, **kw)
+            if r.status_code == 200 or r.status_code == 206:
+                return r
+            if r.status_code == 404:
+                return None
+        except requests.RequestException:
+            pass
+        time.sleep(2 + 3 * k)
+    raise RuntimeError('échec du téléchargement : ' + u)
+
+
+def latest_run():
+    now = dt.datetime.now(dt.timezone.utc)
+    r0 = now.replace(minute=0, second=0, microsecond=0, hour=now.hour // 6 * 6)
+    for k in range(6):
+        run = r0 - dt.timedelta(hours=6 * k)
+        r = S.head(url(run, 384, True), timeout=30)
+        if r.status_code == 200:
+            return run
+    raise RuntimeError('aucune prévision GFS complète trouvée')
+
+
+def ranges(run, fh):
+    r = get(url(run, fh, True))
+    if r is None:
+        raise RuntimeError(f'index absent pour f{fh:03d}')
+    lines = [l.split(':') for l in r.text.strip().split('\n')]
+    out = {}
+    for i, l in enumerate(lines):
+        if len(l) > 4 and l[3] in ('UGRD', 'VGRD') and l[4] == '10 m above ground':
+            a = int(l[1])
+            b = int(lines[i + 1][1]) - 1 if i + 1 < len(lines) else ''
+            out[l[3]] = f'bytes={a}-{b}'
+    if len(out) != 2:
+        raise RuntimeError(f'vent à 10 m introuvable dans f{fh:03d}')
+    return out
+
+
+lats = np.arange(LAT0, LAT1 + 1e-9, 0.25)
+lons = np.arange(LON0, LON1 + 1e-9, 0.25)
+II = np.round((90 - lats) / 0.25).astype(int)
+JJ = np.round((lons % 360) / 0.25).astype(int) % 1440
+
+
+def field(run, fh, var, rg):
+    r = get(url(run, fh), headers={'Range': rg})
+    with tempfile.NamedTemporaryFile(suffix='.grb2', delete=False) as f:
+        f.write(r.content)
+        name = f.name
+    try:
+        g = pygrib.open(name)
+        m = g.message(1)
+        a = np.asarray(m.values, dtype=np.float32)
+        g.close()
+    finally:
+        os.unlink(name)
+    if a.shape != (721, 1440):
+        raise RuntimeError(f'grille inattendue {a.shape} pour {var} f{fh:03d}')
+    sub = a[np.ix_(II, JJ)] * KN
+    return np.clip(np.round(sub * 10), -32767, 32767).astype('<i2')
+
+
+def one(run, fh):
+    rg = ranges(run, fh)
+    return fh, field(run, fh, 'UGRD', rg['UGRD']), field(run, fh, 'VGRD', rg['VGRD'])
+
+
+def main():
+    prev_path, out = sys.argv[1], sys.argv[2]
+    try:
+        prev = json.load(open(prev_path))
+    except Exception:
+        prev = {}
+    run = latest_run()
+    rid = run.strftime('%Y%m%d%H')
+    gh_out = os.environ.get('GITHUB_OUTPUT')
+    if prev.get('id') == rid and not os.environ.get('FORCE'):
+        print('Prévision', rid, 'déjà publiée.')
+        if gh_out:
+            open(gh_out, 'a').write('new=false\n')
+        return
+    print('Prévision', rid)
+    nLa, nLo = len(lats), len(lons)
+    data = np.zeros((len(HOURS), 2, nLa, nLo), dtype='<i2')
+    t = time.time()
+    with cf.ThreadPoolExecutor(8) as ex:
+        for fh, u, v in ex.map(lambda h: one(run, h), HOURS):
+            k = HOURS.index(fh)
+            data[k, 0], data[k, 1] = u, v
+    print(f'{len(HOURS)} échéances en {time.time() - t:.0f} s')
+
+    base = os.path.join(out, rid)
+    os.makedirs(os.path.join(base, 'f'), exist_ok=True)
+    coarse = data[:, :, ::4, ::4]
+    with gzip.open(os.path.join(base, 'c1.bin.gz'), 'wb', compresslevel=6) as f:
+        f.write(np.ascontiguousarray(coarse).tobytes())
+    nf = FINE_H + 1
+    n = TILE * 4 + 1
+    tiles = []
+    for la in range(LAT0, LAT1, TILE):
+        for lo in range(LON0, LON1, TILE):
+            i0, j0 = (la - LAT0) * 4, (lo - LON0) * 4
+            blk = data[:nf, :, i0:i0 + n, j0:j0 + n]
+            with gzip.open(os.path.join(base, 'f', f'{la}_{lo}.bin.gz'), 'wb', compresslevel=6) as f:
+                f.write(np.ascontiguousarray(blk).tobytes())
+            tiles.append(f'{la}_{lo}')
+    man = {
+        'id': rid, 'run': run.strftime('%Y-%m-%dT%H:%MZ'), 't0': int(run.timestamp() * 1000),
+        'made': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'scale': 0.1,
+        'coarse': {'file': rid + '/c1.bin.gz', 'd': 1, 'lat0': LAT0, 'lon0': LON0, 'nLat': coarse.shape[2], 'nLon': coarse.shape[3], 'hours': HOURS},
+        'fine': {'dir': rid + '/f/', 'd': 0.25, 'tile': TILE, 'n': n, 'lat0': LAT0, 'lat1': LAT1, 'lon0': LON0, 'lon1': LON1, 'hours': FINE_H + 1},
+    }
+    json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
+    size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(out) for f in fs)
+    print(f'{len(tiles)} tuiles, {size / 1e6:.1f} Mo au total')
+    if gh_out:
+        open(gh_out, 'a').write('new=true\n')
+
+
+if __name__ == '__main__':
+    main()
