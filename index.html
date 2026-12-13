@@ -1849,6 +1849,11 @@ function buildLegs(steps) {
   return legs;
 }
 // Route qui suit des bouées déjà posées, comme le fait le jeu : cap direct sur chaque bouée, puis la meilleure route depuis la dernière.
+// Meilleur angle de remontée au vent (VMG maximale) pour une force de vent.
+function bestUpAngle(tws) { let ba = 45, bv = 0; for (let a = 30; a <= 80; a++) { const v = polarSpeed(a, tws) * Math.cos(a * D2R); if (v > bv) { bv = v; ba = a; } } return ba; }
+// Temps passé, en suivant les bouées posées, à plus de 6° sous l'angle optimal de remontée (le bateau serre trop le vent).
+function pinchTime(r) { let h = 0; for (const s of r.steps) if (s.fb && Math.abs(s.twa) < bestUpAngle(s.tws) - 6) h += s.t1 - s.t0; return h; }
+function pinchAng(r) { let m = 180; for (const s of r.steps) if (s.fb && Math.abs(s.twa) < bestUpAngle(s.tws) - 6) m = Math.min(m, Math.abs(s.twa)); return Math.round(m); }
 function followBuoys(cfg, samples, depT, buoys) {
   const { coef, penalty } = cfg, W = (la, lo, t) => typeof samples === 'function' ? samples(la, lo, t) : samples(la, lo, t);
   const steps = [], SUB = 0.25;
@@ -1864,7 +1869,7 @@ function followBuoys(cfg, samples, depT, buoys) {
       const ch = tack !== 0 && tk !== tack, sc = sail && sl !== sail;
       const man = manoeuvre(cfg, w.tws, E, ch, !!sc, twa), pen = man.pen; tack = tk; sail = sl;
       const dur = Math.min(SUB, d / bs), [la, lo] = d / bs <= SUB ? [b.lat, b.lon] : dest(lat, lon, h, bs * dur);
-      steps.push({ hdg: h, twa, twd: w.twd, tws: w.tws, bs, sail: sl, t0: t, t1: t + dur + pen, lat0: lat, lon0: lon, buoy: first, en: E });
+      steps.push({ hdg: h, twa, twd: w.twd, tws: w.tws, bs, sail: sl, t0: t, t1: t + dur + pen, lat0: lat, lon0: lon, buoy: first, en: E, fb: true });
       E = recover(man.E, w.tws, dur + pen);
       first = false; lat = la; lon = lo; t += dur + pen;
     }
@@ -2468,7 +2473,7 @@ $('#shotFile').addEventListener('change', async ev => {
       let v = '';
       if (!r || !r.ok) v = 'Pas de route : ' + $('#status').textContent;
       else if (r.keep) v = 'Garde tes bouées : rien à changer dans le jeu.';
-      else if (r.change) v = 'Change tes bouées (' + fmtDur(r.change.gain) + ' de gagné). ' + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.');
+      else if (r.change) v = 'Change tes bouées (' + (r.change.pinch ? 'tes bouées te font serrer le vent à ' + r.change.pinchA + '°' : fmtDur(r.change.gain) + ' de gagné') + '). ' + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.');
       else v = 'Route à jour. ' + (fs ? fs.textContent : 'Pose les bouées de l\'onglet Route, puis touche « J\'ai posé ces bouées ».');
       say(readTxt + ' ' + v + ' Vérifie la position avec le jeu.');
       if (r && r.change) msg.classList.add('alert');
@@ -2980,8 +2985,10 @@ async function run() {
           // Le calcul a sa propre marge d'erreur, qui grandit avec la longueur de la route : 1 % du temps restant, entre 30 min et 2 h.
           // Seuil plus bas depuis la recherche en plusieurs passes (moins d'écart d'un calcul à l'autre) : 0,4 % du temps restant, entre 15 et 45 min.
           const thr = Math.max(0.25, Math.min(0.75, 0.004 * (kept.arrT - base)));
-          if (gain < thr && !short) { kept.keep = { gain, n: left.length, min: thr }; results = [kept]; }
-          else opt.change = { gain: Math.max(gain, 0), n: left.length, cover: short ? aw : 0, min: thr };
+          // Bouées qui obligent à serrer le vent bien en dessous de l'angle optimal : on conseille de changer, même si le calcul ne voit pas de gros gain.
+          const pinch = pinchTime(kept), pin = pinch >= 0.25;
+          if (gain < thr && !short && !pin) { kept.keep = { gain, n: left.length, min: thr }; results = [kept]; }
+          else opt.change = { gain: Math.max(gain, 0), n: left.length, cover: short ? aw : 0, min: thr, pinch: pin ? pinch : 0, pinchA: pin ? pinchAng(kept) : 0, best: pin ? bestUpAngle(kept.steps[0].tws) : 0 };
         }
       }
     }
@@ -3374,6 +3381,7 @@ function renderResults() {
   if (r.keep) b.append(mk('keep', 'Garde tes bouées'), mk('sub', (r.keep.gain <= 1 / 60 ? 'Aucune autre route trouvée n\'arrive plus tôt' : 'La route la plus rapide trouvée ne gagne que ' + fmtDur(r.keep.gain)) + ' (il faut au moins ' + fmtDur(r.keep.min || KEEP_GAIN) + ' pour conseiller de changer). La route et la liste de bouées suivent celles que tu as posées.'));
   else if (r.posedNow) b.append(mk('keep', 'Bouées à jour'), mk('sub', 'Tu as posé les bouées de cette route. Refais un calcul après la prochaine prévision du jeu pour vérifier qu\'elles restent les meilleures.'));
   else if (r.change && r.change.cover && r.change.gain < (r.change.min || KEEP_GAIN)) b.append(mk('keep change', 'Ajoute des bouées'), mk('sub', 'Tes bouées s\'arrêtent avant ton retour de ' + clockFmt.format(new Date(r.change.cover)) + ' : le bateau filerait tout droit. Pose la nouvelle liste de l\'onglet Route, elle couvre toute ton absence.'));
+  else if (r.change && r.change.pinch) b.append(mk('keep change', 'Change tes bouées'), mk('sub', 'Tes bouées obligent le bateau à remonter à ' + r.change.pinchA + '° du vent pendant ' + fmtDur(r.change.pinch) + ', bien en dessous du meilleur angle (vers ' + r.change.best + '°) : il perd beaucoup de vitesse. Remplace-les par la nouvelle liste de l\'onglet Route, qui garde les virements.'));
   else if (r.change) b.append(mk('keep change', 'Change tes bouées'), mk('sub', 'La nouvelle route arrive ' + fmtDur(r.change.gain) + ' plus tôt qu\'en suivant ' + (r.change.n > 1 ? 'tes ' + r.change.n + ' bouées encore devant toi. Remplace-les' : 'ta bouée encore devant toi. Remplace-la') + ' par la nouvelle liste de l\'onglet Route.'));
   const deps = $('#deps'); deps.textContent = '';
   results.forEach((x, i) => {
@@ -3845,7 +3853,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '78';
+const VERSION = '79';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4220,7 +4228,7 @@ function updateBridge(pc) {
   const V = $('#dVerdict'), vt = $('#dVerdictT'), vs = $('#dVerdictS'), ico = $('#dVerdictIco'), eta = posedEta();
   V.classList.remove('ok', 'chg');
   if (!r) { vt.textContent = 'Pas encore de route'; vs.textContent = 'Fais le point avec une capture du jeu.'; ico.setAttribute('d', 'M12 7v6M12 16.5v.5'); }
-  else if (r.change) { V.classList.add('chg'); vt.textContent = r.change.cover && r.change.gain < (r.change.min || KEEP_GAIN) ? 'Ajoute des bouées' : 'Change tes bouées'; const fs = [...document.querySelectorAll('#flags .flagsum')].pop(); vs.textContent = (r.change.cover ? 'Tes bouées s\'arrêtent avant ton retour de ' + hourFmt.format(new Date(r.change.cover)) + '. ' : '') + (r.change.gain >= (r.change.min || KEEP_GAIN) ? fmtDur(r.change.gain) + ' de gagné. ' : '') + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.'); ico.setAttribute('d', 'M4 12h14M13 6l6 6-6 6'); }
+  else if (r.change) { V.classList.add('chg'); vt.textContent = r.change.cover && r.change.gain < (r.change.min || KEEP_GAIN) ? 'Ajoute des bouées' : 'Change tes bouées'; const fs = [...document.querySelectorAll('#flags .flagsum')].pop(); vs.textContent = (r.change.cover ? 'Tes bouées s\'arrêtent avant ton retour de ' + hourFmt.format(new Date(r.change.cover)) + '. ' : '') + (r.change.gain >= (r.change.min || KEEP_GAIN) ? fmtDur(r.change.gain) + ' de gagné. ' : '') + (r.change.pinch ? 'Tes bouées te font serrer le vent à ' + r.change.pinchA + '°. ' : '') + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.'); ico.setAttribute('d', 'M4 12h14M13 6l6 6-6 6'); }
   else if ((r.keep || r.posedNow) && awayUntil() && eta && eta < awayUntil()) { V.classList.add('chg'); vt.textContent = 'Ajoute des bouées'; vs.textContent = 'Tes bouées s\'arrêtent à ' + hourFmt.format(new Date(eta)) + ', avant ton retour de ' + hourFmt.format(new Date(awayUntil())) + '. Mets la route à jour.'; ico.setAttribute('d', 'M12 7v6M12 16.5v.5'); }
   else if (r.keep || r.posedNow) { V.classList.add('ok'); vt.textContent = r.keep ? 'Garde tes bouées' : 'Bouées à jour'; vs.textContent = eta ? 'Elles tiennent jusqu\'à ' + clockFmt.format(new Date(eta)) + '.' : 'Rien à changer dans le jeu.'; ico.setAttribute('d', 'M4 12.5l5 5L20 6.5'); }
   else { vt.textContent = 'Route à jour'; vs.textContent = 'Pose les bouées de l\'onglet Route, puis touche « J\'ai posé ces bouées ».'; ico.setAttribute('d', 'M6 21V4M6 4h11l-3 4 3 4H6'); }
