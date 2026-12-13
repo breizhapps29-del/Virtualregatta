@@ -3189,6 +3189,7 @@ function renderFlags() {
   if (!FP || FP.N > 30) { say('Indique un nombre de bouées (1 à 30) et une durée en heures.'); return; }
   const { N, H } = FP;
   const res = computeFlags(r, N, H); flagList = res.flags;
+  { const ue = upwindUntil(r); if (ue != null) say('Au près jusqu\'à ' + dayFmt.format(atT(ue)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(ue)) + ' : au près, une bouée te met face au vent si le vent tourne. Préfère les programmations à l\'angle au vent (plus bas dans cet onglet) et ne pose ces bouées que pour la suite, à la fin du près.'); }
   if (FP.away) { const d = document.createElement('div'); d.className = 'flagsum'; d.textContent = res.flags.length + (res.flags.length > 1 ? ' bouées' : ' bouée') + ' pour couvrir ton absence jusqu\'à ' + clockFmt.format(new Date(awayUntil())) + ' (plus une heure de marge).'; box.append(d); }
   // Comparaison avec les bouées posées encore devant le bateau, dans l'ordre du jeu : gardée, à déplacer, à ajouter, à supprimer.
   const old = r.posedNow ? null : posedAhead(), tag = [];
@@ -3278,16 +3279,46 @@ function bestIndex() {
   if (bi < 0) results.forEach((r, i) => { if (r.ok && (bi < 0 || r.dur < results[bi].dur - 1e-6)) bi = i; });
   return bi;
 }
+// Près : la route commence face au vent (moins de 70° du vent). Renvoie l'heure où le près se termine (plus d'une heure hors du près),
+// ou null si la route ne commence pas au près. Au près, des bouées deviennent dangereuses dès que le vent tourne : le jeu va droit
+// sur la bouée, quitte à se retrouver face au vent. Une programmation à l'angle au vent garde le bon angle quoi qu'il arrive.
+const UPWIND = 70;
+function upwindUntil(r) {
+  if (!r || !r.ok || !r.steps.length) return null;
+  const S = r.steps; let up0 = 0, t = S[0].t0, last = null, off = null;
+  for (const s of S) { if (s.t0 - S[0].t0 > 0.5) break; if (Math.abs(s.twa) < UPWIND) up0 += s.t1 - s.t0; }
+  if (up0 < 0.25) return null;
+  for (const s of S) {
+    if (Math.abs(s.twa) < UPWIND) { last = s.t1; off = null; }
+    else { if (off == null) off = s.t0; if (s.t1 - off > 1) break; }
+  }
+  return last;
+}
 // Programmations : un changement d'angle ou de cap à chaque nouveau bord, 15 au plus.
+// Au près, un seul ordre par bord (l'angle au vent), même si le cap tourne avec le vent.
 function renderProgs(r) {
   const box = $('#progs'); box.textContent = '';
-  const L = groupLegs(r.steps, 8, false).slice(0, 15);
+  const raw = groupLegs(r.steps, 8, false), L = [];
+  for (const g of raw) {
+    const P = L[L.length - 1];
+    if (P && Math.sign(P.twaAvg) === Math.sign(g.twaAvg) && Math.abs(P.twaAvg) < UPWIND && Math.abs(g.twaAvg) < UPWIND && Math.abs(Math.abs(P.twaAvg) - Math.abs(g.twaAvg)) < 6) {
+      P.twaAvg = (P.twaAvg * P.dur + g.twaAvg * g.dur) / (P.dur + g.dur); P.dur += g.dur; P.t1 = g.t1; P.merged = true;
+    } else L.push({ ...g });
+  }
+  L.splice(15);
+  const upEnd = upwindUntil(r);
+  if (upEnd != null) {
+    const d = document.createElement('div'); d.className = 'flagsum';
+    d.textContent = 'Au près jusqu\'à ' + dayFmt.format(atT(upEnd)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(upEnd)) + ' : rentre ces programmations à l\'angle au vent plutôt que des bouées. Si le vent tourne, le bateau garde son angle au lieu de se retrouver face au vent. Après, repasse aux bouées.';
+    box.append(d);
+  }
   L.forEach((g, i) => {
     const row = document.createElement('div'); row.className = 'k';
     const a = document.createElement('span'); a.textContent = i ? dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : 'Maintenant';
     const b = document.createElement('span');
     b.textContent = 'Angle ' + Math.round(Math.abs(g.twaAvg)) + '° ' + (g.twaAvg > 0 ? 'bâbord' : 'tribord');
-    const s = document.createElement('small'); s.className = 'kn'; s.textContent = 'ou cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '°, ' + g.sail + ', jusqu\'à ' + hourFmt.format(atT(g.t1 != null ? g.t1 : g.t0));
+    const up = Math.abs(g.twaAvg) < UPWIND;
+    const s = document.createElement('small'); s.className = 'kn'; s.textContent = up ? 'au près : programme l\'angle, pas le cap (cap vers ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '° avec le vent prévu), ' + g.sail + ', jusqu\'à ' + hourFmt.format(atT(g.t1 != null ? g.t1 : g.t0)) : 'ou cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '°, ' + g.sail + ', jusqu\'à ' + hourFmt.format(atT(g.t1 != null ? g.t1 : g.t0));
     b.append(s); row.append(a, b); box.append(row);
   });
   if (!L.length) box.textContent = 'Aucune programmation.';
@@ -3853,7 +3884,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '80';
+const VERSION = '81';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
