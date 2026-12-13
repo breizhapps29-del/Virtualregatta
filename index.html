@@ -532,6 +532,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
           <p class="hint" id="awayHint">Nuit, travail : indique l'heure où tu pourras rejouer. Les bouées couvriront toute ton absence, avec une heure de marge.</p>
           <div id="flags" class="keys"></div>
           <button id="btnPosed" type="button">J'ai posé ces bouées dans le jeu</button>
+          <button id="btnUnposed" type="button" hidden>Je ne suis plus ces bouées (oublier)</button>
           <p class="status" id="posedMsg"></p>
         </div>
       </div>
@@ -3970,7 +3971,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '85';
+const VERSION = '86';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4051,6 +4052,7 @@ function posedAhead() {
 }
 function renderPosed() {
   const p = state.posed, el = $('#posedMsg');
+  $('#btnUnposed').hidden = !(p && p.flags && p.flags.length);
   if (!p || !p.flags || !p.flags.length) { el.textContent = 'Touche ce bouton une fois les bouées posées : l\'onglet Course te dira jusqu\'à quand elles tiennent.'; return; }
   const last = p.flags[p.flags.length - 1];
   el.textContent = p.flags.length + ' bouée' + (p.flags.length > 1 ? 's' : '') + ' enregistrée' + (p.flags.length > 1 ? 's' : '') + ' ' + clockFmt.format(new Date(p.at)) + '. La dernière est à ' + fmtDM(last.lat, 'N', 'S') + ', ' + fmtDM(last.lon, 'E', 'O') + '.';
@@ -4065,6 +4067,12 @@ $('#btnPosed').addEventListener('click', () => {
   saveState(); restoring = true; try { renderResults(); } finally { restoring = false; } renderPosed(); updateDash(); saveRoute();
 });
 
+// Bouées changées dans le jeu (une autre appli, ou à la main) : l'appli ne doit plus croire que le bateau suit les anciennes.
+$('#btnUnposed').addEventListener('click', () => {
+  state.posed = null; results.forEach(x => { delete x.change; delete x.keep; delete x.posedNow; });
+  saveState(); renderPosed(); updateDash();
+  setStatus('Anciennes bouées oubliées. Mets à jour la position du bateau, puis la route.');
+});
 /* ---------- Repères : le record et la moyenne des records précédents ---------- */
 const dhm = (d, h, m) => d * 24 + h + m / 60;
 // Temps depuis Ouessant, en heures. rec : Sodebo Ultim 3 (2025-2026). old : IDEC Sport 2017, Banque Populaire V 2012, Groupama 3 2010, Orange II 2005.
