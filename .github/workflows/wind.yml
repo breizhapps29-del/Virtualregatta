@@ -26,6 +26,10 @@ jobs:
       - run: pip install numpy pygrib requests
       - name: Prévision déjà publiée
         run: curl -sf "https://raw.githubusercontent.com/${{ github.repository }}/wind/manifest.json" -o prev.json || echo '{}' > prev.json
+      - name: Prévision précédente (gardée pour l'heure où le jeu change de prévision)
+        run: |
+          git clone -q --depth 1 -b wind "https://github.com/${{ github.repository }}.git" out || mkdir -p out
+          rm -rf out/.git
       - name: Téléchargement et découpage
         id: gfs
         env:
