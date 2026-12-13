@@ -2180,6 +2180,23 @@ function jvBetween() {
   if (i < 0 || j <= i + 1) return [];
   return [0, 4].filter(k => k > i && k < j).map(k => parseGate(JV_LEGS[k]));
 }
+// Jules Verne : si la porte visée est déjà derrière le bateau (le cap Horn passé, par exemple), on passe tout seul à la suivante.
+// Sans ça, la route continue de viser une ligne déjà franchie, qui descend jusqu'à 78°S, et emmène le bateau vers le sud.
+let advMsg = '';
+function jvAdvance() {
+  if (COURSE_ID !== 'jv' || !racing() || START === OUESSANT) return '';
+  const ms = raceMs(); if (ms === null) return '';
+  const el = ((state.posAt || Date.now()) - ms) / 3600e3, lon = wrapLon(START.lon), leg = markLeg(START.lat, lon, el);
+  const ORD = [...JV_LEGS, '48.45|-5.15'];
+  const passed = k => [leg >= 2, leg >= 3 || (leg === 2 && lon >= 70), leg >= 3, leg >= 4 || (leg === 3 && lon < -67.27), leg >= 4, leg >= 5, false][k];
+  const i = ORD.indexOf(state.preset); if (i < 0 || !passed(i)) return '';
+  let j = i + 1; while (j < ORD.length - 1 && passed(j)) j++;
+  const sel = $('#preset'), name = v => { const o = [...sel.options].find(o => o.value === v); return o ? o.textContent : v; }, was = name(state.preset);
+  sel.value = ORD[j]; sel.dispatchEvent(new Event('change'));
+  if (state.next && ORD.indexOf(state.next) <= j) { $('#next').value = ''; readSettings(); }
+  saveState();
+  return '« ' + was + ' » est déjà derrière toi : la route vise maintenant « ' + name(ORD[j]) + ' ». ';
+}
 function goalGate() { return viaGate() ? parseGate(state.next) : parseGate(state.preset); }
 function target() {
   const g = goalGate();
@@ -2839,6 +2856,7 @@ async function refreshAll() {
   readSettings();
   if (racing() && START === OUESSANT) { setStatus('Indique d\'abord la position du bateau, lue dans le jeu.', true); return; }
   const btn = $('#btnGo'); btn.disabled = true; refreshing = true;
+  advMsg = jvAdvance();   // avant le vent : la zone à charger dépend de la porte visée
   try {
     const stale = !grid || Date.now() - windLoadedAt > 3 * 3600e3 || windBehind() || newerRun() || [START, ...goalPts()].some(p => isNaN(p.lat) || isNaN(p.lon) || !inGrid(p.lat, p.lon));
     if (stale && !(await loadWind())) return;
@@ -2923,6 +2941,7 @@ async function run() {
   readSettings();
   const btn = $('#btnRun'); if (!grid) return; btn.disabled = true;
   try {
+    const adv = advMsg + jvAdvance(); advMsg = '';
     let cfg = makeCfg(); if (!cfg) return; let short1 = false;
     prevPlan = pickPlan();
     const base = Math.max(0, nowT()), lastOk = grid.nT - 24;
@@ -2972,7 +2991,7 @@ async function run() {
     }
     const bi = bestIndex();
     if (bi < 0) { setStatus('Aucune route trouvée. Vérifie le départ et la destination' + (Math.abs(+state.coef - 1) > 0.2 ? ', et le coefficient de polaire (' + state.coef + ') dans Réglages' : '') + '.', true); setResultsVisible(false); return; }
-    selected = bi; setStatus(short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.');
+    selected = bi; setStatus(adv + (short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.'));
     setResultsVisible(true); renderResults();
   } finally { btn.disabled = false; }
 }
@@ -3784,7 +3803,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '72';
+const VERSION = '73';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
