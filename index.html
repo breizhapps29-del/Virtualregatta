@@ -2978,7 +2978,8 @@ async function run() {
           // Absent : des bouées qui s'arrêtent avant ton retour laissent le bateau filer tout droit. Il faut en ajouter.
           const aw = awayUntil(), pe = posedEta(), short = aw && pe && pe < aw;
           // Le calcul a sa propre marge d'erreur, qui grandit avec la longueur de la route : 1 % du temps restant, entre 30 min et 2 h.
-          const thr = Math.max(KEEP_GAIN, Math.min(2, 0.01 * (kept.arrT - base)));
+          // Seuil plus bas depuis la recherche en plusieurs passes (moins d'écart d'un calcul à l'autre) : 0,4 % du temps restant, entre 15 et 45 min.
+          const thr = Math.max(0.25, Math.min(0.75, 0.004 * (kept.arrT - base)));
           if (gain < thr && !short) { kept.keep = { gain, n: left.length, min: thr }; results = [kept]; }
           else opt.change = { gain: Math.max(gain, 0), n: left.length, cover: short ? aw : 0, min: thr };
         }
@@ -3830,7 +3831,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '75';
+const VERSION = '76';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
