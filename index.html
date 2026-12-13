@@ -2030,7 +2030,7 @@ function nestBox(tgt, coarse, d, reach, maxPts, margin, start = START) {
 }
 // Quatre niveaux : 2° sur tout le trajet (10 jours), 1° sur environ deux jours et demi de route, 0,5° sur environ 24 heures, 0,25° (la résolution du jeu) sur les douze prochaines heures.
 async function fetchWind(tgt, onProgress, start = START, goals = null) {
-  const box = gridBox(start, goals), plan = [{ box, days: 10 }];
+  const box = gridBox(start, goals), plan = [{ box, days: 16 }];   // 16 jours : toute la prévision GFS, comme le jeu
   const b1 = nestBox(tgt, box, 1, 1500, 520, 0, start), b2 = nestBox(tgt, box, 0.5, 600, 650, 0, start);
   if (b1) plan.push({ box: b1, days: 5 });
   if (b2) plan.push({ box: b2, days: 3 });
@@ -2039,7 +2039,7 @@ async function fetchWind(tgt, onProgress, start = START, goals = null) {
   let total = plan.reduce((s, p) => s + boxCount(p.box), 0);
   // Au-delà du budget de points, on renonce d'abord à la grille à 1°, puis à 0,5°, puis à 0,25°.
   for (const d of [1, 0.5, 0.25]) { if (total <= RATE.budget) break; const i = plan.findIndex((p, k) => k > 0 && p.box.d === d); if (i > 0) total -= boxCount(plan.splice(i, 1)[0].box); }
-  const opt = { model: 'gfs_global', maxDays: 10, settled: false }, grids = [];
+  const opt = { model: 'gfs_global', maxDays: 16, settled: false }, grids = [];
   let done = 0, note = '';
   for (let i = 0; i < plan.length; i++) {
     const p = plan[i], pts = boxPoints(p.box);
@@ -2708,7 +2708,7 @@ function syncNext() {
   if (!state.next) { h.hidden = true; return; }
   h.hidden = false;
   h.textContent = !first ? 'La porte suivante ne sert qu\'après une porte : choisis une porte dans « Je vais vers ».'
-    : 'La route passe par la première porte au meilleur endroit pour rejoindre la suivante. Au-delà de 10 jours, le vent n\'est plus prévu : l\'arrivée à la porte suivante est indicative.';
+    : 'La route passe par la première porte au meilleur endroit pour rejoindre la suivante. Au-delà de 16 jours, le vent n\'est plus prévu : l\'arrivée à la porte suivante est indicative.';
 }
 $('#next').addEventListener('change', () => { readSettings(); syncNext(); results = []; setResultsVisible(false); dropRoute(); pv = null; drawMap(); });
 function syncCustom() { document.querySelectorAll('.custom').forEach(el => { el.hidden = $('#preset').value !== ''; }); }
@@ -3831,7 +3831,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '76';
+const VERSION = '77';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
