@@ -3146,6 +3146,19 @@ function computeFlags(r, N, H) {
   }
   return { flags: sel.slice(1).map(i => ({ ...P[i], posed: P[i].buoy })), dev: worst().d, last: tEnd >= r.arrT - 1e-6 };
 }
+// Précision utile pour placer une bouée en la faisant glisser dans le jeu : au large, quelques milles ne changent rien ;
+// près d'une côte, d'une île ou d'une zone interdite, il faut être précis.
+function landWithin(lat, lon, r) {
+  const c = Math.cos(lat * D2R);
+  for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8; if (isLand(lat + r / 60 * Math.cos(a), lon + r / 60 * Math.sin(a) / c)) return true; }
+  return false;
+}
+function buoyTol(f) {
+  if (landWithin(f.lat, f.lon, 1.5)) return 'terre ou zone à moins de 2 Mn : place-la au plus juste, à 0,3 Mn près';
+  if (landWithin(f.lat, f.lon, 5)) return 'à 1 Mn près';
+  if (landWithin(f.lat, f.lon, 15)) return 'à 2 Mn près';
+  return 'au large : à 3 Mn près, ça ne change rien';
+}
 function renderFlags() {
   const box = $('#flags'); box.textContent = ''; flagList = [];
   const r = results[selected]; if (!r || !r.ok) return;
@@ -3177,7 +3190,7 @@ function renderFlags() {
     // Cap et distance depuis la bouée précédente (depuis le bateau pour la première) : plus simple à placer sur la carte du jeu.
     const from = i ? res.flags[i - 1] : START, d = hav(from.lat, from.lon, f.lat, f.lon);
     const sub = document.createElement('small'); sub.className = 'kn';
-    sub.textContent = 'cap ' + String(Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360).padStart(3, '0') + '°, ' + (d < 10 ? d.toFixed(1).replace('.', ',') : Math.round(d)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau');
+    sub.textContent = 'cap ' + String(Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360).padStart(3, '0') + '°, ' + (d < 10 ? d.toFixed(1).replace('.', ',') : Math.round(d)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau') + ' · ' + buoyTol(f);
     b.append(sub);
     if (tag[i]) {
       const t = document.createElement('small'); t.className = 'ftag';
@@ -3817,7 +3830,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '74';
+const VERSION = '75';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
