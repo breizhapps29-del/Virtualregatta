@@ -2034,7 +2034,78 @@ function nestBox(tgt, coarse, d, reach, maxPts, margin, start = START) {
   return null;
 }
 // Quatre niveaux : 2° sur tout le trajet (10 jours), 1° sur environ deux jours et demi de route, 0,5° sur environ 24 heures, 0,25° (la résolution du jeu) sur les douze prochaines heures.
+/* Vent GFS 0,25° de la NOAA, la même source que le jeu, découpé toutes les 6 h par GitHub Actions (tools/gfs_wind.py)
+   et publié sur la branche « wind » du dépôt. Pas de quota : grille à 1° partout, 0,25° devant le bateau. */
+const GFS_RAW = 'https://raw.githubusercontent.com/breizhapps29-del/Virtualregatta/wind/';
+async function gfsManifest() {
+  try { const r = await fetch(GFS_RAW + 'manifest.json?' + Math.floor(Date.now() / 300e3)); if (!r.ok) return null; const m = await r.json(); return m && m.t0 && m.coarse ? m : null; }
+  catch (e) { return null; }
+}
+async function gfsBin(path) {
+  const r = await fetch(GFS_RAW + path); if (!r.ok) throw new Error('fichier de vent absent (' + r.status + ')');
+  if (typeof DecompressionStream === 'undefined') throw new Error('navigateur trop ancien pour décompresser le vent');
+  return new Int16Array(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+}
+// Grille de l'appli (U, V : vecteur d'où vient le vent, en nœuds, chaque heure depuis la prévision) remplie par get(lat, lon, k) -> [u, v] du fichier.
+function gfsGrid(box, t0, nT, val) {
+  const N = box.nLat * box.nLon, U = new Float32Array(nT * N), V = new Float32Array(nT * N);
+  for (let r = 0; r < box.nLat; r++) for (let c = 0; c < box.nLon; c++) {
+    const p = r * box.nLon + c, la = box.lat0 + r * box.d, lo = normLon(box.lon0 + c * box.d);
+    for (let k = 0; k < nT; k++) { const w = val(la, lo, k); U[k * N + p] = -w[0]; V[k * N + p] = -w[1]; }
+  }
+  return Object.assign({}, box, { t0, nT, U, V });
+}
+async function fetchWindGfs(tgt, start, goals, onProgress) {
+  const M = await gfsManifest(); if (!M) return null;
+  // Prévision trop ancienne (le découpage n'a pas tourné depuis 18 h) : on passe par le service habituel.
+  if (Date.now() - M.t0 > 18 * 3600e3) return null;
+  const C = M.coarse, F = M.fine, sc = M.scale;
+  const inArea = (la, lo) => la >= C.lat0 && la <= C.lat0 + C.nLat - 1 && lo >= C.lon0 && lo <= C.lon0 + C.nLon - 1;
+  // Grille large à 1° sur tout le trajet (bornes de la grille habituelle).
+  const g0 = gridBox(start, goals), la0 = Math.ceil(g0.lat0), la1 = Math.floor(g0.lat0 + (g0.nLat - 1) * g0.d), lo0 = Math.ceil(g0.lon0), lo1 = Math.floor(g0.lon0 + (g0.nLon - 1) * g0.d);
+  const box = { lat0: Math.max(la0, C.lat0), lon0: Math.max(lo0, C.lon0), d: 1 };
+  box.nLat = Math.min(la1, C.lat0 + C.nLat - 1) - box.lat0 + 1; box.nLon = Math.min(lo1, C.lon0 + C.nLon - 1) - box.lon0 + 1;
+  for (const p of [start, ...(goals || goalPts())]) if (!inArea(p.lat, normLon(p.lon))) return null;
+  if (box.nLat < 2 || box.nLon < 2) return null;
+  onProgress(0, 3, 0);
+  const cData = await gfsBin(C.file), H = C.hours, nH = H.length, plane = C.nLat * C.nLon;
+  const nT = H[nH - 1] + 1, hIdx = new Float32Array(nT);
+  // Heure k -> position dans la liste des échéances (chaque heure jusqu'à 120 h, puis toutes les 3 h : on interpole).
+  for (let k = 0, j = 0; k < nT; k++) { while (j + 1 < nH && H[j + 1] <= k) j++; hIdx[k] = j + (j + 1 < nH ? (k - H[j]) / (H[j + 1] - H[j]) : 0); }
+  const cVal = (la, lo, k) => {
+    const r = Math.round(la - C.lat0), c = Math.round(lo - C.lon0), f = hIdx[k], j = Math.floor(f), w = f - j, j2 = Math.min(j + 1, nH - 1), p = r * C.nLon + c;
+    const a = j * 2 * plane + p, b = j2 * 2 * plane + p;
+    return [((1 - w) * cData[a] + w * cData[b]) * sc, ((1 - w) * cData[a + plane] + w * cData[b + plane]) * sc];
+  };
+  const g = gfsGrid(box, M.t0, nT, cVal);
+  onProgress(1, 3, 0);
+  // Grilles fines devant le bateau : 0,5° sur 1500 Mn et 0,25° sur 700 Mn, chaque heure jusqu'à 72 h.
+  const nests = [], tiles = new Map(), nF = F.hours, n = F.n, tp = n * n;
+  for (const [d, reach, maxPts, margin] of [[0.5, 1500, 9000, 1], [0.25, 700, 9000, 1]]) {
+    const b = nestBox(tgt, g, d, reach, maxPts, margin, start); if (!b) continue;
+    const need = [];
+    for (let r = 0; r < b.nLat; r++) for (let c = 0; c < b.nLon; c++) {
+      const la = b.lat0 + r * d, lo = normLon(b.lon0 + c * d);
+      if (la < F.lat0 || la > F.lat1 || lo < F.lon0 || lo > F.lon1) { need.length = 0; break; }
+      const ti = Math.min(Math.floor((la - F.lat0) / F.tile), (F.lat1 - F.lat0) / F.tile - 1), tj = Math.min(Math.floor((lo - F.lon0) / F.tile), (F.lon1 - F.lon0) / F.tile - 1);
+      need.push((F.lat0 + ti * F.tile) + '_' + (F.lon0 + tj * F.tile));
+    }
+    if (!need.length) continue;
+    await Promise.all([...new Set(need)].filter(k => !tiles.has(k)).map(async k => tiles.set(k, await gfsBin(F.dir + k + '.bin.gz'))));
+    const fVal = (la, lo, k) => {
+      const ti = Math.min(Math.floor((la - F.lat0) / F.tile), (F.lat1 - F.lat0) / F.tile - 1), tj = Math.min(Math.floor((lo - F.lon0) / F.tile), (F.lon1 - F.lon0) / F.tile - 1);
+      const T = tiles.get((F.lat0 + ti * F.tile) + '_' + (F.lon0 + tj * F.tile));
+      const r = Math.round((la - F.lat0 - ti * F.tile) / F.d), c = Math.round((lo - F.lon0 - tj * F.tile) / F.d), a = k * 2 * tp + r * n + c;
+      return [T[a] * sc, T[a + tp] * sc];
+    };
+    nests.push(gfsGrid(b, M.t0, nF, fVal));
+  }
+  onProgress(3, 3, 0);
+  return { g, nests: nests.sort((x, y) => x.d - y.d), note: '', model: 'gfs025', run: M.t0, src: 'noaa' };
+}
 async function fetchWind(tgt, onProgress, start = START, goals = null) {
+  // D'abord le vent GFS publié par le dépôt (même source que le jeu, sans quota) ; s'il manque, le service Open-Meteo.
+  try { const d = await fetchWindGfs(tgt, start, goals, onProgress); if (d) return d; } catch (e) { console.warn('Vent NOAA indisponible', e); }
   const box = gridBox(start, goals), plan = [{ box, days: 14 }];   // 14 jours : au-delà, le service météo compte chaque point plusieurs fois et le quota s'épuise
   const b1 = nestBox(tgt, box, 1, 1500, 520, 0, start), b2 = nestBox(tgt, box, 0.5, 600, 650, 0, start);
   if (b1) plan.push({ box: b1, days: 5 });
@@ -2798,6 +2869,7 @@ let windLoadedAt = 0, refreshing = false;
 // Heure de la prévision GFS utilisée par le service (une nouvelle toutes les 6 heures : 0 h, 6 h, 12 h, 18 h UTC).
 let gfsRun = null;
 async function fetchRun() {
+  const m = await gfsManifest(); if (m && Date.now() - m.t0 < 18 * 3600e3) return m.t0;
   try {
     const r = await fetch('https://api.open-meteo.com/data/ncep_gfs025/static/meta.json'); if (!r.ok) return null;
     const j = await r.json(), s = +j.last_run_initialisation_time;
@@ -2834,10 +2906,10 @@ async function loadWind() {
       return false;
     }
     grid = got.g; nests = got.nests; windLoadedAt = Date.now();
-    gfsRun = got.model ? await fetchRun() : null;
+    gfsRun = got.run || (got.model ? await fetchRun() : null);
     idbSet('wind', { grid, nests, at: windLoadedAt, run: gfsRun }); dropRoute();
     const nFine = nests.reduce((s, n) => s + n.nLat * n.nLon, 0);
-    say('Vent chargé : ' + (grid.nLat * grid.nLon + nFine) + ' points' + (nFine ? ', dont ' + nFine + ' en grille fine devant le bateau' : '') + (got.model ? ', modèle GFS seul' : ', mélange par défaut du service') + '. ' + runText(gfsRun) + 'Prévision jusqu\'au ' + clockFmt.format(atT(grid.nT - 1)) + ', téléchargée à ' + hourFmt.format(new Date()) + '.' + got.note);
+    say('Vent chargé : ' + (grid.nLat * grid.nLon + nFine) + ' points' + (nFine ? ', dont ' + nFine + ' en grille fine devant le bateau' : '') + (got.src === 'noaa' ? ', GFS 0,25° de la NOAA (même source que le jeu)' : got.model ? ', modèle GFS seul' : ', mélange par défaut du service') + '. ' + runText(gfsRun) + 'Prévision jusqu\'au ' + clockFmt.format(atT(grid.nT - 1)) + ', téléchargée à ' + hourFmt.format(new Date()) + '.' + got.note);
     showCal();
     const sl = $('#tsl'); sl.max = String(grid.nT - 1); sl.disabled = false; sl.value = String(Math.round(Math.min(Math.max(nowT(), 0), grid.nT - 1)));
     results = []; setResultsVisible(false); tapped = null;
@@ -3896,7 +3968,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '83';
+const VERSION = '84';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
