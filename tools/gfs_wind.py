@@ -167,7 +167,7 @@ def main():
             shutil.rmtree(os.path.join(out, dname))
     runs = [{'id': rid, 't0': man['t0'], 'coarse': man['coarse'], 'fine': man['fine']}]
     for r in prev.get('runs', [prev] if pid else []):
-        if r.get('id') == pid and pid in keep:
+        if r.get('id') == pid and pid != rid and pid in keep:
             runs.append({'id': pid, 't0': r['t0'], 'coarse': r['coarse'], 'fine': r['fine']})
     man['runs'] = runs
     json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
