@@ -1737,11 +1737,24 @@ function manoeuvre(cfg, tws, E, tack, sail, twa) {
 }
 const recover = (E, tws, h) => Math.min(1, E + h * 60 / lerpTab(GAME.rec, tws) / 100);
 // Routage par isochrones. t = heures depuis la référence du vent. La destination est un point (cfg.tgt) ou une porte (cfg.gate).
+// Le découpage du front en secteurs fait varier le résultat de 1 à 10 % d'un calcul à l'autre (essais sur des vents de la Transat).
+// On fait donc plusieurs calculs, secteurs décalés d'un demi-secteur, et on garde le plus rapide : jamais moins bon qu'un seul calcul.
+// En course (un seul départ à calculer), on ajoute deux variantes avec le calcul fin prolongé à 48 h.
 function computeRoute(cfg, samples, depT) {
+  const T = (typeof window !== 'undefined' && window.ROUTE_TEST) || null;
+  const V = T ? [T] : [{ off: 0 }, { off: 0.5 }].concat(cfg.thorough ? [{ off: 0, fine: 48 }, { off: 0.5, fine: 48 }] : []);
+  let best = null;
+  for (const v of V) {
+    const sec = v.sec || 2.5, r = computeRoute1({ ...cfg, sec, secOff: (v.off || 0) * sec, fineH: v.fine || cfg.fineH }, samples, depT);
+    if (!best || (r.ok && (!best.ok || r.arrT < best.arrT))) best = r;
+  }
+  return best;
+}
+function computeRoute1(cfg, samples, depT) {
   const { start, tgt, coef, penalty } = cfg, minLeg = cfg.minLeg || 0, G = cfg.gate ? gateGeom(cfg.gate) : null, sailPen = (cfg.sailPen || 0) / 60;
   // Portes de passage obligé avant la destination : on ne peut pas couper leur ligne à côté de la porte.
   const VIA = (cfg.via || []).map(gateGeom), walled = (a, b, c2, d) => VIA.some(v => v.wall(a, b, c2, d));
-  const SEC = 2.5, maxSteps = Math.ceil(360 / cfg.dt) + 48;
+  const SEC = cfg.sec || 2.5, OFF = cfg.secOff || 0, maxSteps = Math.ceil(360 / cfg.dt) + 48;
   // st : nombre de portes de passage déjà franchies, dans l'ordre. L'arrivée ne compte qu'une fois toutes franchies.
   const NV = VIA.length, stAfter = (st, a, b, c2, d) => st < NV && VIA[st].cross(a, b, c2, d) !== null ? st + 1 : st;
   let front = [{ lat: start.lat, lon: start.lon, t: depT, parent: null, tack: 0, tackT: -1e9, sail: null, en: cfg.E0 == null ? 1 : cfg.E0, st: 0, step: null }];
@@ -1752,7 +1765,7 @@ function computeRoute(cfg, samples, depT) {
     let arrival = null;
     // Calcul plus fin sur les 24 premières heures, et jusqu'à 72 h tant que le vent reste faible (moins de 10 nds en moyenne sur le front).
     const el = front[0].t - depT;
-    let fine = el < 24;
+    let fine = el < (cfg.fineH || 24);
     if (!fine && el < 72) { let s = 0; for (const p of front) s += samples(p.lat, p.lon, p.t).tws; fine = s / front.length < 10; }
     const dt = fine ? Math.min(cfg.dt, 1) : cfg.dt, heads = fine ? H3 : H5;
     for (const p of front) {
@@ -1796,7 +1809,7 @@ function computeRoute(cfg, samples, depT) {
         let rem;
         if (ns < NV) { const q = VIA[ns].near(la, lo); rem = hav(la, lo, q.lat, q.lon); }
         else if (G) { const q = G.near(la, lo); rem = hav(la, lo, q.lat, q.lon); } else rem = hav(la, lo, tgt.lat, tgt.lon);
-        const key = ns * 1000 + Math.floor(bearing(start.lat, start.lon, la, lo) / SEC);
+        const key = ns * 100000 + Math.floor((bearing(start.lat, start.lon, la, lo) + OFF) / SEC);
         const ex = cand.get(key);
         if (ex && ex.rem <= rem) continue;
         if (isLand(la, lo) || !pathClear(p.lat, p.lon, la, lo) || walled(p.lat, p.lon, la, lo)) continue;
@@ -2943,6 +2956,7 @@ async function run() {
   try {
     const adv = advMsg + jvAdvance(); advMsg = '';
     let cfg = makeCfg(); if (!cfg) return; let short1 = false;
+    if (racing()) cfg = { ...cfg, thorough: true };
     prevPlan = pickPlan();
     const base = Math.max(0, nowT()), lastOk = grid.nT - 24;
     if (base >= lastOk) { setStatus('La prévision chargée est trop ancienne. Télécharge le vent à nouveau.', true); return; }
@@ -3803,7 +3817,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '73';
+const VERSION = '74';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
