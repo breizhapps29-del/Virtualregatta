@@ -2076,11 +2076,14 @@ async function fetchWindGfs(tgt, start, goals, onProgress) {
   if (box.nLat < 2 || box.nLon < 2) return null;
   onProgress(0, 3, 0);
   const cData = await gfsBin(C.file), H = C.hours, nH = H.length, plane = C.nLat * C.nLon;
-  const nT = H[nH - 1] + 1, hIdx = new Float32Array(nT);
+  const nT = H[nH - 1] + 1;
   // Heure k -> position dans la liste des échéances (chaque heure jusqu'à 120 h, puis toutes les 3 h : on interpole).
-  for (let k = 0, j = 0; k < nT; k++) { while (j + 1 < nH && H[j + 1] <= k) j++; hIdx[k] = j + (j + 1 < nH ? (k - H[j]) / (H[j + 1] - H[j]) : 0); }
+  // Comme le jeu (et eSail4VR) : on n'utilise que les échéances toutes les 3 h, et on interpole en ligne droite entre elles,
+  // même là où le fichier a des échéances horaires. Le vent du jeu ne voit pas ce qui se passe entre deux échéances de 3 h.
+  const pos = new Map(H.map((h, i) => [h, i])), J1 = new Int32Array(nT), J2 = new Int32Array(nT), Wt = new Float32Array(nT);
+  for (let k = 0; k < nT; k++) { const h0 = k - k % 3, h1 = Math.min(h0 + 3, H[nH - 1]); J1[k] = pos.get(h0); J2[k] = pos.get(h1); Wt[k] = h1 > h0 ? (k - h0) / 3 : 0; }
   const cVal = (la, lo, k) => {
-    const r = Math.round(la - C.lat0), c = Math.round(lo - C.lon0), f = hIdx[k], j = Math.floor(f), w = f - j, j2 = Math.min(j + 1, nH - 1), p = r * C.nLon + c;
+    const r = Math.round(la - C.lat0), c = Math.round(lo - C.lon0), j = J1[k], j2 = J2[k], w = Wt[k], p = r * C.nLon + c;
     const a = j * 2 * plane + p, b = j2 * 2 * plane + p;
     return [((1 - w) * cData[a] + w * cData[b]) * sc, ((1 - w) * cData[a + plane] + w * cData[b + plane]) * sc];
   };
@@ -2102,8 +2105,9 @@ async function fetchWindGfs(tgt, start, goals, onProgress) {
     const fVal = (la, lo, k) => {
       const ti = Math.min(Math.floor((la - F.lat0) / F.tile), (F.lat1 - F.lat0) / F.tile - 1), tj = Math.min(Math.floor((lo - F.lon0) / F.tile), (F.lon1 - F.lon0) / F.tile - 1);
       const T = tiles.get((F.lat0 + ti * F.tile) + '_' + (F.lon0 + tj * F.tile));
-      const r = Math.round((la - F.lat0 - ti * F.tile) / F.d), c = Math.round((lo - F.lon0 - tj * F.tile) / F.d), a = k * 2 * tp + r * n + c;
-      return [T[a] * sc, T[a + tp] * sc];
+      const r = Math.round((la - F.lat0 - ti * F.tile) / F.d), c = Math.round((lo - F.lon0 - tj * F.tile) / F.d), q = r * n + c;
+      const h0 = k - k % 3, h1 = Math.min(h0 + 3, nF - 1), w = h1 > h0 ? (k - h0) / 3 : 0, a = h0 * 2 * tp + q, b2 = h1 * 2 * tp + q;
+      return [((1 - w) * T[a] + w * T[b2]) * sc, ((1 - w) * T[a + tp] + w * T[b2 + tp]) * sc];
     };
     nests.push(gfsGrid(b, M.t0, nF, fVal));
   }
@@ -2128,7 +2132,7 @@ async function fetchWindGfs(tgt, start, goals, onProgress) {
           await Promise.all([...need].map(async k => ht.set(k, await gfsBin(Fh.dir + k + '.bin.gz'))));
           const hVal = (la, lo, k) => {
             const [ti, tj, key] = keyOf(la, lo), T = ht.get(key), rr = Math.round((la - Fh.lat0 - ti * Fh.tile) / Fh.d), cc = Math.round((lo - Fh.lon0 - tj * Fh.tile) / Fh.d), p = rr * nh + cc;
-            const f = hIdx[k], j = Math.floor(f), w = f - j, j2 = Math.min(j + 1, nH - 1), a = j * 2 * hp + p, bb = j2 * 2 * hp + p;
+            const j = J1[k], j2 = J2[k], w = Wt[k], a = j * 2 * hp + p, bb = j2 * 2 * hp + p;
             return [((1 - w) * T[a] + w * T[bb]) * sc, ((1 - w) * T[a + hp] + w * T[bb + hp]) * sc];
           };
           nests.push(gfsGrid(b, M.t0, nT, hVal));
@@ -4024,7 +4028,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '91';
+const VERSION = '92';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
