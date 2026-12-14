@@ -2,7 +2,7 @@ name: Vent GFS
 # Toutes les heures : si une nouvelle prévision GFS complète est sortie, on la découpe et on la publie sur la branche « wind ».
 on:
   schedule:
-    - cron: '25 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       force:

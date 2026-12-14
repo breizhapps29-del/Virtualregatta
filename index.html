@@ -2060,6 +2060,8 @@ async function fetchWindGfs(tgt, start, goals, onProgress) {
   const M0 = await gfsManifest(); if (!M0) return null;
   // Le jeu garde une prévision 6 h après son heure de départ : on prend la même que lui si elle est encore publiée.
   const M = { ...M0, ...((M0.runs || []).find(x => x.t0 === gameRun()) || {}) };
+  // Le dépôt n'a pas encore la prévision du jeu (GitHub lance parfois le découpage avec des heures de retard) : on prend le service habituel.
+  if (M0.t0 < gameRun()) return null;
   // Prévision trop ancienne (le découpage n'a pas tourné depuis 18 h) : on passe par le service habituel.
   if (Date.now() - M.t0 > 18 * 3600e3) return null;
   const C = M.coarse, F = M.fine, sc = M.scale;
@@ -2872,7 +2874,7 @@ let windLoadedAt = 0, refreshing = false;
 // Heure de la prévision GFS utilisée par le service (une nouvelle toutes les 6 heures : 0 h, 6 h, 12 h, 18 h UTC).
 let gfsRun = null;
 async function fetchRun() {
-  const m = await gfsManifest(); if (m && Date.now() - m.t0 < 18 * 3600e3) { const g = (m.runs || []).find(x => x.t0 === gameRun()); return g ? g.t0 : m.t0; }
+  const m = await gfsManifest(); if (m && Date.now() - m.t0 < 18 * 3600e3 && m.t0 >= gameRun()) { const g = (m.runs || []).find(x => x.t0 === gameRun()); return g ? g.t0 : m.t0; }
   try {
     const r = await fetch('https://api.open-meteo.com/data/ncep_gfs025/static/meta.json'); if (!r.ok) return null;
     const j = await r.json(), s = +j.last_run_initialisation_time;
@@ -3971,7 +3973,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '86';
+const VERSION = '87';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
