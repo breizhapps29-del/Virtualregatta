@@ -1696,8 +1696,10 @@ function gateGeom(gate) {
 // récupération en minutes par point d'énergie. Une énergie basse allonge la manœuvre : ×2,5 à 50 %, ×4 à 0 %.
 const GAMES = {
   ultim: {
-  tack: { dur: [[10, 180], [20, 211], [30, 240]], cost: [[0, 15], [10, 18], [20, 22.6], [30, 30]] },
-  sail: { dur: [[10, 150], [20, 227], [30, 300]], cost: [[0, 30], [10, 36], [20, 45.2], [30, 60]] },
+  // Vent faible : relevé dans le jeu (Jules Verne, 14 déc.) à 4,9 nds, virement -50 % pendant 1 min 30 et -16 % d'énergie,
+  // changement de voile -33 %. Durée du changement de voile par petit temps estimée dans la même proportion.
+  tack: { dur: [[5, 90], [10, 180], [20, 211], [30, 240]], cost: [[0, 15], [10, 18], [20, 22.6], [30, 30]] },
+  sail: { dur: [[5, 75], [10, 150], [20, 227], [30, 300]], cost: [[0, 30], [10, 36], [20, 45.2], [30, 60]] },
   rec: [[5, 5.7], [10, 7.7], [20, 12.5], [33, 15]],
   // En solitaire, d'après le tableau officiel du jeu (Ultim solo contre équipage) : approximatif tant qu'il n'est pas relevé sur ITYC.
   solo: { tack: 1.35, sail: 2 }
@@ -3973,7 +3975,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '88';
+const VERSION = '89';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
