@@ -11,6 +11,7 @@ on:
         default: ''
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: wind
   cancel-in-progress: false
@@ -45,3 +46,12 @@ jobs:
           git add -A
           git commit -qm "Vent GFS $(python3 -c 'import json;print(json.load(open("manifest.json"))["id"])')"
           git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" wind
+      # GitHub lance très mal les tâches programmées (une fois par jour au lieu de quatre fois par heure) :
+      # chaque passage relance donc le suivant 15 minutes plus tard. La programmation reste en secours si la chaîne casse.
+      - name: Passage suivant dans 15 minutes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 900
+          gh workflow run wind.yml -R "${{ github.repository }}" --ref main
