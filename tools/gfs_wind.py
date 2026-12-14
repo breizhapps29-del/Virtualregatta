@@ -5,7 +5,7 @@ Lancé par .github/workflows/wind.yml. Cherche la dernière prévision GFS compl
 dépôt public de la NOAA (AWS), télécharge seulement le vent à 10 m (UGRD/VGRD) de chaque échéance, et écrit :
 
   <run>/c1.bin.gz          grille à 1° sur toute la zone, échéances 0-120 h (chaque heure) puis 123-384 h (toutes les 3 h)
-  <run>/f/<lat>_<lon>.bin.gz  tuiles de 10° x 10° à 0,25° (41 x 41 points), échéances 0-72 h, chaque heure
+  <run>/f/<lat>_<lon>.bin.gz  tuiles de 10° x 10° à 0,25° (41 x 41 points), échéances 0-120 h, chaque heure
   manifest.json            description des fichiers et heure de la prévision
 
 Valeurs : entiers 16 bits petit-boutiste, en dixièmes de nœud, ordre [échéance][u puis v][latitude croissante][longitude croissante].
@@ -31,7 +31,7 @@ BASE = 'https://noaa-gfs-bdp-pds.s3.amazonaws.com'
 KN = 1.943844
 LAT0, LAT1, LON0, LON1 = -70, 70, -85, 25          # Atlantique : Transat, Route du Rhum, retour du Jules Verne
 HOURS = list(range(0, 121)) + list(range(123, 385, 3))
-FINE_H = 72                                        # tuiles fines : 0 à 72 h
+FINE_H = 120                                       # tuiles fines : 0 à 120 h (5 jours)
 TILE = 10
 
 S = requests.Session()
