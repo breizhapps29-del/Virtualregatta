@@ -159,15 +159,17 @@ def main():
     }
     # On garde aussi la prévision précédente : le jeu ne passe à la nouvelle que 6 h après son heure de départ (à 0 h, 6 h, 12 h, 18 h UTC).
     keep = [rid]
-    pid = prev.get('id')
-    if pid and pid != rid and os.path.isdir(os.path.join(out, pid)):
+    # Prévision précédente : celle du dernier passage, ou, si on republie la même, l'autre que gardait le manifeste.
+    others = [prev.get('id')] + [r.get('id') for r in prev.get('runs', [])]
+    pid = next((x for x in others if x and x != rid and os.path.isdir(os.path.join(out, x))), None)
+    if pid:
         keep.append(pid)
     for dname in os.listdir(out):
         if len(dname) == 10 and dname.isdigit() and dname not in keep:
             shutil.rmtree(os.path.join(out, dname))
     runs = [{'id': rid, 't0': man['t0'], 'coarse': man['coarse'], 'fine': man['fine']}]
-    for r in prev.get('runs', [prev] if pid else []):
-        if r.get('id') == pid and pid != rid and pid in keep:
+    for r in prev.get('runs', []) + [prev]:
+        if pid and r.get('id') == pid and len(runs) < 2:
             runs.append({'id': pid, 't0': r['t0'], 'coarse': r['coarse'], 'fine': r['fine']})
     man['runs'] = runs
     json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
