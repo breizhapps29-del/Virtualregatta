@@ -2107,8 +2107,37 @@ async function fetchWindGfs(tgt, start, goals, onProgress) {
     };
     nests.push(gfsGrid(b, M.t0, nF, fVal));
   }
+  nests.sort((x, y) => x.d - y.d);
+  // Fin de route : 0,5° sur toute la prévision, sur environ 2000 Mn avant l'arrivée (là où la grille à 1° faisait sous-estimer la vitesse).
+  const Fh = M.far, gl = goals || goalPts(), end = gl[gl.length - 1];
+  if (Fh && end) {
+    const b = nestBox(start, g, Fh.d, 2000, 6000, 1, end);
+    if (b) {
+      const ht = new Map(), nh = Fh.n, hp = nh * nh, keyOf = (la, lo) => {
+        const ti = Math.min(Math.floor((la - Fh.lat0) / Fh.tile), (Fh.lat1 - Fh.lat0) / Fh.tile - 1), tj = Math.min(Math.floor((lo - Fh.lon0) / Fh.tile), (Fh.lon1 - Fh.lon0) / Fh.tile - 1);
+        return [ti, tj, (Fh.lat0 + ti * Fh.tile) + '_' + (Fh.lon0 + tj * Fh.tile)];
+      };
+      const need = new Set(); let ok = true;
+      for (let r = 0; r < b.nLat && ok; r++) for (let c = 0; c < b.nLon; c++) {
+        const la = b.lat0 + r * b.d, lo = normLon(b.lon0 + c * b.d);
+        if (la < Fh.lat0 || la > Fh.lat1 || lo < Fh.lon0 || lo > Fh.lon1) { ok = false; break; }
+        need.add(keyOf(la, lo)[2]);
+      }
+      if (ok) {
+        try {
+          await Promise.all([...need].map(async k => ht.set(k, await gfsBin(Fh.dir + k + '.bin.gz'))));
+          const hVal = (la, lo, k) => {
+            const [ti, tj, key] = keyOf(la, lo), T = ht.get(key), rr = Math.round((la - Fh.lat0 - ti * Fh.tile) / Fh.d), cc = Math.round((lo - Fh.lon0 - tj * Fh.tile) / Fh.d), p = rr * nh + cc;
+            const f = hIdx[k], j = Math.floor(f), w = f - j, j2 = Math.min(j + 1, nH - 1), a = j * 2 * hp + p, bb = j2 * 2 * hp + p;
+            return [((1 - w) * T[a] + w * T[bb]) * sc, ((1 - w) * T[a + hp] + w * T[bb + hp]) * sc];
+          };
+          nests.push(gfsGrid(b, M.t0, nT, hVal));
+        } catch (e) { console.warn('Vent 0,5° de fin de route indisponible', e); }
+      }
+    }
+  }
   onProgress(3, 3, 0);
-  return { g, nests: nests.sort((x, y) => x.d - y.d), note: '', model: 'gfs025', run: M.t0, src: 'noaa' };
+  return { g, nests, note: '', model: 'gfs025', run: M.t0, src: 'noaa' };
 }
 async function fetchWind(tgt, onProgress, start = START, goals = null) {
   // D'abord le vent GFS publié par le dépôt (même source que le jeu, sans quota) ; s'il manque, le service Open-Meteo.
@@ -3995,7 +4024,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '90';
+const VERSION = '91';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';

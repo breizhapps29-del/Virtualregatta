@@ -151,11 +151,22 @@ def main():
             with gzip.open(os.path.join(base, 'f', f'{la}_{lo}.bin.gz'), 'wb', compresslevel=6) as f:
                 f.write(np.ascontiguousarray(blk).tobytes())
             tiles.append(f'{la}_{lo}')
+    # Grille à 0,5° sur toute la prévision (16 jours), en tuiles de 10° : pour la fin de route, au-delà des 5 jours à 0,25°.
+    os.makedirs(os.path.join(base, 'h'), exist_ok=True)
+    half = data[:, :, ::2, ::2]
+    nh = TILE * 2 + 1
+    for la in range(LAT0, LAT1, TILE):
+        for lo in range(LON0, LON1, TILE):
+            i0, j0 = (la - LAT0) * 2, (lo - LON0) * 2
+            blk = half[:, :, i0:i0 + nh, j0:j0 + nh]
+            with gzip.open(os.path.join(base, 'h', f'{la}_{lo}.bin.gz'), 'wb', compresslevel=6) as f:
+                f.write(np.ascontiguousarray(blk).tobytes())
     man = {
         'id': rid, 'run': run.strftime('%Y-%m-%dT%H:%MZ'), 't0': int(run.timestamp() * 1000),
         'made': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'scale': 0.1,
         'coarse': {'file': rid + '/c1.bin.gz', 'd': 1, 'lat0': LAT0, 'lon0': LON0, 'nLat': coarse.shape[2], 'nLon': coarse.shape[3], 'hours': HOURS},
         'fine': {'dir': rid + '/f/', 'd': 0.25, 'tile': TILE, 'n': n, 'lat0': LAT0, 'lat1': LAT1, 'lon0': LON0, 'lon1': LON1, 'hours': FINE_H + 1},
+        'far': {'dir': rid + '/h/', 'd': 0.5, 'tile': TILE, 'n': TILE * 2 + 1, 'lat0': LAT0, 'lat1': LAT1, 'lon0': LON0, 'lon1': LON1},
     }
     # On garde aussi la prévision précédente : le jeu ne passe à la nouvelle que 6 h après son heure de départ (à 0 h, 6 h, 12 h, 18 h UTC).
     keep = [rid]
@@ -167,10 +178,10 @@ def main():
     for dname in os.listdir(out):
         if len(dname) == 10 and dname.isdigit() and dname not in keep:
             shutil.rmtree(os.path.join(out, dname))
-    runs = [{'id': rid, 't0': man['t0'], 'coarse': man['coarse'], 'fine': man['fine']}]
+    runs = [{'id': rid, 't0': man['t0'], 'coarse': man['coarse'], 'fine': man['fine'], 'far': man['far']}]
     for r in prev.get('runs', []) + [prev]:
         if pid and r.get('id') == pid and len(runs) < 2:
-            runs.append({'id': pid, 't0': r['t0'], 'coarse': r['coarse'], 'fine': r['fine']})
+            runs.append({k: r[k] for k in ('id', 't0', 'coarse', 'fine', 'far') if k in r})
     man['runs'] = runs
     json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
     size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(out) for f in fs)
