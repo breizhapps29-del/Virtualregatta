@@ -72,6 +72,9 @@ input:focus-visible,select:focus-visible,button:focus-visible,summary:focus-visi
 button{cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:10px 14px;font-weight:600}
 button.primary{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-size:1.08rem;padding:15px 18px;width:100%}
 button:disabled{opacity:.55;cursor:not-allowed}
+.filebtn{position:relative;display:inline-block;cursor:pointer;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:10px 14px;font-weight:600}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.filebtn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .hint.alert{padding:10px 12px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-weight:600}
 .note{padding:10px 12px;border-radius:6px;background:var(--warn-bg);color:var(--warn);font-size:.92rem}
@@ -478,6 +481,14 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <span><i class="sw hatch"></i>zone hachurée : GFS et modèle européen en désaccord (après la comparaison)</span>
       <span><i class="sw dash" style="--c:var(--muted)"></i>trace parcourue (journal)</span>
       <span><i class="sw" style="background:#3E9AD0"></i>route prévue de tes bouées posées, le rond creux est où tu devrais être</span>
+      <span><i class="sw dash" style="--c:#2EC4D6"></i>route importée (eSail4VR ou autre, fichier GPX)</span>
+    </div>
+    <div class="block race">
+      <h2>Comparer avec une autre appli</h2>
+      <p class="hint">Dans eSail4VR, « Exporter le GPX », puis choisis le fichier ici. Sa route s'affiche sur la carte en pointillés turquoise, avec la comparaison.</p>
+      <div class="row"><label class="filebtn"><input type="file" id="gpxIn" accept=".gpx,application/gpx+xml,application/xml,text/xml,*/*"><span>Importer une route GPX</span></label>
+      <button id="gpxClear" type="button" hidden>Retirer la route importée</button></div>
+      <div id="gpxCmp" class="keys"></div>
     </div>
     <div class="block">
       <h2>Vent</h2>
@@ -3649,7 +3660,7 @@ function renderResults() {
     bt.addEventListener('click', () => { $('#tsl').value = String(Math.round(Math.min(L.t0, grid.nT - 1))); updateTime(); showTab('carte'); });
     li.append(bt); ol.append(li);
   });
-  renderFlags(); renderCompare(); renderPosed(); renderProgsSaved();
+  renderFlags(); renderCompare(); renderPosed(); renderProgsSaved(); renderExt();
   if (!restoring) { savePlan(r); saveRoute(); }
   const warns = $('#warns'); warns.textContent = '';
   const addWarn = t => { const d = document.createElement('div'); d.className = 'note'; d.textContent = t; warns.append(d); };
@@ -3917,6 +3928,19 @@ function drawMap() {
       ticks.push([x, y, atT(tm)]);
     }
   }
+  // Route importée (GPX d'une autre appli) : pointillés turquoise, avec un point par jour à 0 h et la position à l'heure du curseur.
+  if (state.ext && state.ext.pts && state.ext.pts.length > 1) {
+    const P = state.ext.pts, cyan = '#2EC4D6';
+    c.strokeStyle = cyan; c.lineWidth = 2.2; c.setLineDash([6, 4]); c.beginPath();
+    P.forEach((q, i) => { const [x, y] = XY(q[1], uw(q[2])); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]);
+    c.fillStyle = cyan;
+    for (let d = new Date(P[0][0]); d.getTime() <= P[P.length - 1][0]; d = new Date(d.getTime() + 3600e3)) {
+      if (d.getHours() !== 0) { d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); if (d.getTime() > P[P.length - 1][0]) break; }
+      const q = extAt(P, d.getTime()); if (!q) continue; const [x, y] = XY(q[0], uw(q[1]));
+      c.beginPath(); c.arc(x, y, 3, 0, 7); c.fill();
+      mapHits.push({ x, y, r: 12, text: 'Route importée, ' + dayFmt.format(d).replace(/\.$/, '') + ' 0 h : ' + fmtDM(q[0], 'N', 'S') + ', ' + fmtDM(q[1], 'E', 'O') + '.' });
+    }
+  }
   // 8. Bouées : posées dans le jeu (rouge, comme dans le jeu) et à poser (couleur d'accent)
   const flag = (x, y, fill, txt) => {
     c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y + 1); c.lineTo(x, y - 20); c.stroke();
@@ -4074,7 +4098,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '94';
+const VERSION = '95';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4173,6 +4197,54 @@ $('#btnPosed').addEventListener('click', () => {
   saveState(); restoring = true; try { renderResults(); } finally { restoring = false; } renderPosed(); updateDash(); saveRoute();
 });
 
+// Route importée d'une autre appli (GPX avec des heures) : affichée sur la carte et comparée à la nôtre.
+function parseGpx(txt) {
+  const doc = new DOMParser().parseFromString(txt, 'application/xml'), pts = [];
+  for (const el of doc.querySelectorAll('rtept, trkpt')) {
+    const la = +el.getAttribute('lat'), lo = +el.getAttribute('lon'), tm = el.querySelector('time'), ms = tm ? Date.parse(tm.textContent.trim()) : NaN;
+    if (isFinite(la) && isFinite(lo) && isFinite(ms)) pts.push([ms, +la.toFixed(4), +lo.toFixed(4)]);
+  }
+  pts.sort((x, y) => x[0] - y[0]);
+  const nm = doc.querySelector('rte > name, trk > name');
+  return { pts, name: nm ? nm.textContent.trim() : '' };
+}
+function extAt(P, ms) {
+  if (!P || P.length < 2 || ms < P[0][0] || ms > P[P.length - 1][0]) return null;
+  let i = 1; while (i < P.length - 1 && P[i][0] < ms) i++;
+  const a = P[i - 1], b = P[i], f = (ms - a[0]) / Math.max(1, b[0] - a[0]);
+  return [a[1] + (b[1] - a[1]) * f, a[2] + normLon(b[2] - a[2]) * f];
+}
+function renderExt() {
+  const E = state.ext, box = $('#gpxCmp'); box.textContent = ''; $('#gpxClear').hidden = !E;
+  if (!E) return;
+  const r = results[selected], P = E.pts, row = (k, v) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = k; d.append(b, document.createTextNode(v)); box.append(d); };
+  const eEnd = P[P.length - 1][0];
+  let dist = 0; for (let i = 1; i < P.length; i++) dist += hav(P[i - 1][1], P[i - 1][2], P[i][1], P[i][2]);
+  row('Route importée', (E.name || 'GPX') + ', calculée ' + clockFmt.format(new Date(P[0][0])) + ', ' + Math.round(dist) + ' Mn.');
+  row('Arrivée de la route importée', clockFmt.format(new Date(eEnd)) + (r && r.ok ? '' : '.'));
+  if (!r || !r.ok || !grid) { row('Notre route', 'Calcule la route pour comparer.'); return; }
+  const oEnd = grid.t0 + r.arrT * 3600e3, dh = (oEnd - eEnd) / 3600e3;
+  row('Notre arrivée', clockFmt.format(new Date(oEnd)) + ' : ' + (Math.abs(dh) < 0.1 ? 'même heure.' : fmtDur(Math.abs(dh)) + (dh > 0 ? ' plus tard que la route importée.' : ' plus tôt que la route importée.')));
+  if (Math.abs(r.depT * 3600e3 + grid.t0 - P[0][0]) > 3 * 3600e3) row('Attention', 'Les deux routes ne partent pas du même moment (' + clockFmt.format(new Date(grid.t0 + r.depT * 3600e3)) + ' et ' + clockFmt.format(new Date(P[0][0])) + ') : compare-les après un calcul fait au même moment.');
+  const O = routePts(r), t0 = Math.max(O[0][0], P[0][0]);
+  const gaps = [];
+  for (const h of [6, 12, 24, 48, 72, 96, 120]) {
+    const ms = t0 + h * 3600e3, a = extAt(O, ms), b = extAt(P, ms); if (!a || !b) continue;
+    gaps.push('+' + h + ' h : ' + Math.round(hav(a[0], a[1], b[0], b[1])) + ' Mn');
+  }
+  if (gaps.length) row('Écart entre les deux routes', gaps.join(' · ') + '.');
+}
+$('#gpxIn').addEventListener('change', async ev => {
+  const f = ev.target.files && ev.target.files[0]; if (!f) return;
+  try {
+    const g = parseGpx(await f.text());
+    if (g.pts.length < 2) { setStatus('Ce fichier ne contient pas de route avec des heures (GPX d\'eSail4VR attendu).', true); return; }
+    state.ext = { at: Date.now(), name: g.name, pts: g.pts }; saveState(); renderExt(); drawMap();
+    setStatus('Route importée : ' + g.pts.length + ' points, arrivée ' + clockFmt.format(new Date(g.pts[g.pts.length - 1][0])) + '. Elle est sur la carte en pointillés turquoise.');
+  } catch (e) { setStatus('Impossible de lire ce fichier GPX.', true); }
+  ev.target.value = '';
+});
+$('#gpxClear').addEventListener('click', () => { state.ext = null; saveState(); renderExt(); drawMap(); });
 // Programmations entrées dans le jeu : on garde leurs heures et la route prévue, pour les montrer sur la carte et suivre l'écart.
 const orderText = o => (o.mode === 'ang' ? 'Angle ' + o.val + '° ' + o.side : 'Cap ' + String(o.val).padStart(3, '0') + '°');
 function renderProgsSaved() {
@@ -4690,7 +4762,7 @@ $('#about').textContent = 'Version ' + VERSION + '. Vent : modèle GFS de la NOA
 })();
 $('#course').addEventListener('change', e => { try { localStorage.setItem('routage-course', e.target.value); } catch (er) {} location.reload(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-try { renderProgsSaved(); } catch (e) {}
+try { renderProgsSaved(); renderExt(); } catch (e) {}
 applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
