@@ -481,7 +481,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <span><i class="sw hatch"></i>zone hachurée : GFS et modèle européen en désaccord (après la comparaison)</span>
       <span><i class="sw dash" style="--c:var(--muted)"></i>trace parcourue (journal)</span>
       <span><i class="sw" style="background:#3E9AD0"></i>route prévue de tes bouées posées, le rond creux est où tu devrais être</span>
-      <span><i class="sw dash" style="--c:#2EC4D6"></i>route importée (eSail4VR ou autre, fichier GPX)</span>
+      <span><i class="sw dash" style="--c:#2EC4D6"></i>route importée (eSail4VR ou autre, fichier GPX) et son bateau à l'heure du curseur</span>
     </div>
     <div class="block race">
       <h2>Comparer avec une autre appli</h2>
@@ -4005,6 +4005,18 @@ function drawMap() {
   if (showRoute && START !== OUESSANT) boat(sx, sy, r.steps[0].hdg, col('--accent'), 12);
   else { c.fillStyle = col('--accent'); c.strokeStyle = halo; c.lineWidth = 2; c.beginPath(); c.arc(sx, sy, 6, 0, 7); c.stroke(); c.fill(); }
   if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, b.s.hdg, ink, 11); } }
+  // Bateau de la route importée, à l'heure du curseur (turquoise), pour voir qui est devant.
+  if (state.ext && state.ext.pts && grid) {
+    const P = state.ext.pts, ms = grid.t0 + t * 3600e3, q = extAt(P, ms);
+    if (q) {
+      let i = 1; while (i < P.length - 1 && P[i][0] < ms) i++;
+      const hd = bearing(P[i - 1][1], P[i - 1][2], P[i][1], P[i][2]), [x, y] = XY(q[0], uw(q[1]));
+      boat(x, y, hd, '#2EC4D6', 11);
+      let gap = '';
+      if (showRoute) { const b = boatAt(r, t); if (b) gap = ' Écart avec notre bateau : ' + Math.round(hav(b.lat, b.lon, q[0], q[1])) + ' Mn.'; }
+      mapHits.push({ x, y, r: 14, text: 'Bateau de la route importée, ' + clockFmt.format(new Date(ms)) + ' : ' + fmtDM(q[0], 'N', 'S') + ', ' + fmtDM(q[1], 'E', 'O') + '.' + gap });
+    }
+  }
   // Où le bateau devrait être sur la route de ses bouées, à l'heure de la position saisie
   if (plan && plan.length > 1) {
     const at = state.posAt || Date.now(), pc = posedCmp();
@@ -4098,7 +4110,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '95';
+const VERSION = '96';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
