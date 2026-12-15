@@ -557,6 +557,9 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
         <div class="panel">
           <p class="hint">À recopier dans le jeu, dans l'ordre, à l'heure indiquée (15 au plus). L'angle au vent garde le bateau au bon angle si le vent tourne ; le cap le garde dans la bonne direction.</p>
           <div class="keys" id="progs"></div>
+          <div class="actions"><button id="btnProgs" type="button">J'ai entré ces programmations dans le jeu</button>
+          <button id="btnUnprogs" type="button" hidden>Je ne suis plus ces programmations (oublier)</button></div>
+          <p class="hint" id="progsMsg"></p>
         </div>
       </div>
 
@@ -3246,7 +3249,7 @@ $('#awayT').addEventListener('change', () => {
 });
 $('#awayClear').addEventListener('click', () => { state.away = 0; saveState(); showAway(); renderFlags(); updateDash(); });
 /* Bouées : choisit les points qui suivent le mieux la route calculée, avec un nombre limité de bouées. */
-let flagList = [];
+let flagList = [], progList = [];
 function computeFlags(r, N, H) {
   const tEnd = Math.min(r.arrT, r.depT + H), tgt = r.end || target(), P = [];
   for (let i = 0; i < r.steps.length; i++) {
@@ -3470,6 +3473,7 @@ function renderProgs(r) {
     L.push({ t0: S[a].t0, t1: S[e].t1, twaAvg, hdg, sail: sailOf(S[a]), mode: useAng ? 'ang' : 'cap', upw });
     a = e + 1;
   }
+  progList = L.slice(0, 15);
   const upEnd = upwindUntil(r);
   if (upEnd != null) {
     const d = document.createElement('div'); d.className = 'flagsum';
@@ -3645,7 +3649,7 @@ function renderResults() {
     bt.addEventListener('click', () => { $('#tsl').value = String(Math.round(Math.min(L.t0, grid.nT - 1))); updateTime(); showTab('carte'); });
     li.append(bt); ol.append(li);
   });
-  renderFlags(); renderCompare(); renderPosed();
+  renderFlags(); renderCompare(); renderPosed(); renderProgsSaved();
   if (!restoring) { savePlan(r); saveRoute(); }
   const warns = $('#warns'); warns.textContent = '';
   const addWarn = t => { const d = document.createElement('div'); d.className = 'note'; d.textContent = t; warns.append(d); };
@@ -3870,6 +3874,20 @@ function drawMap() {
     c.strokeStyle = planCol; c.globalAlpha = 0.85; c.lineWidth = 2; c.beginPath();
     plan.forEach((q, i) => { const [x, y] = XY(q[1], uw(q[2])); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.globalAlpha = 1;
   }
+  // Programmations enregistrées : un losange violet à l'endroit prévu de chaque changement d'ordre.
+  const PG = racing() && state.progs && !(state.posed && state.posed.flags && state.posed.flags.length) ? state.progs : null;
+  const progAt = ms => { const P = PG.pts; if (!P || P.length < 2 || ms < P[0][0] || ms > P[P.length - 1][0]) return null;
+    let i = 1; while (i < P.length - 1 && P[i][0] < ms) i++; const a = P[i - 1], b = P[i], f = (ms - a[0]) / Math.max(1, b[0] - a[0]);
+    return [a[1] + (b[1] - a[1]) * f, a[2] + normLon(b[2] - a[2]) * f]; };
+  if (PG) {
+    const vio = theme === 'night' ? '#C9A2FF' : '#7A3FC4';
+    PG.orders.forEach((o, i) => {
+      const q = progAt(o.ms); if (!q) return; const [x, y] = XY(q[0], uw(q[1])), past = o.ms < Date.now();
+      c.globalAlpha = past ? 0.4 : 1; c.fillStyle = vio; c.strokeStyle = halo; c.lineWidth = 1.5;
+      c.beginPath(); c.moveTo(x, y - 7); c.lineTo(x + 6, y); c.lineTo(x, y + 7); c.lineTo(x - 6, y); c.closePath(); c.fill(); c.stroke(); c.globalAlpha = 1;
+      mapHits.push({ x, y, r: 14, text: 'Programmation ' + (i + 1) + ' : ' + clockFmt.format(new Date(o.ms)) + ', ' + orderText(o) + ', ' + o.sail + (past ? ' (passée)' : '') + '.' });
+    });
+  }
   // 7. Route, colorée par bord, avec un liseré pour rester lisible sur le fond
   if (showRoute) {
     c.lineJoin = 'round'; c.lineCap = 'round';
@@ -3911,12 +3929,12 @@ function drawMap() {
   const posTxt = (la, lo) => fmtDM(la, 'N', 'S') + ', ' + fmtDM(lo, 'E', 'O');
   posed.forEach((f, i) => { const [x, y] = XY(f.lat, uw(f.lon)); flag(x, y, '#E0453A', ''); flagsDrawn.push([x, y, String(i + 1)]);
     mapHits.push({ x: x + 5, y: y - 10, r: 16, text: 'Bouée posée ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', passage prévu ' + clockFmt.format(new Date(f.ms)) + '.' }); });
-  if (showRoute) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), ''); flagsDrawn.push([x, y, String(i + 1)]);
+  if (showRoute && !PG) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), ''); flagsDrawn.push([x, y, String(i + 1)]);
     const from = i ? flagList[i - 1] : START;
     mapHits.push({ x: x + 5, y: y - 10, r: 16, text: 'Bouée à poser ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', vers ' + clockFmt.format(atT(f.t)) + '. Cap ' + Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360 + '°, ' + Math.round(hav(from.lat, from.lon, f.lat, f.lon)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau') + '.' }); });
   // Prochaine bouée : anneau ambré et fiche en haut à gauche de la carte (heure, cap et distance depuis le bateau).
   const hud = $('#mapHud'), ahead = racing() ? (posedAhead() || []) : [];
-  const nb = ahead.length ? { lat: ahead[0].lat, lon: uw(ahead[0].lon), ms: ahead[0].ms, n: (state.posed.flags.indexOf(ahead[0]) + 1) || 1, posed: true } : showRoute && flagList.length && START !== OUESSANT ? { lat: flagList[0].lat, lon: flagList[0].lon, ms: atT(flagList[0].t).getTime(), n: 1, posed: false } : null;
+  const nb = ahead.length ? { lat: ahead[0].lat, lon: uw(ahead[0].lon), ms: ahead[0].ms, n: (state.posed.flags.indexOf(ahead[0]) + 1) || 1, posed: true } : showRoute && !PG && flagList.length && START !== OUESSANT ? { lat: flagList[0].lat, lon: flagList[0].lon, ms: atT(flagList[0].t).getTime(), n: 1, posed: false } : null;
   if (nb) {
     const [x, y] = XY(nb.lat, nb.lon); c.strokeStyle = col('--accent'); c.lineWidth = 2.5; c.beginPath(); c.arc(x, y, 13, 0, 7); c.stroke();
     c.globalAlpha = 0.35; c.lineWidth = 6; c.beginPath(); c.arc(x, y, 19, 0, 7); c.stroke(); c.globalAlpha = 1;
@@ -3924,6 +3942,11 @@ function drawMap() {
     hud.innerHTML = '';
     const bb = document.createElement('b'); bb.textContent = (nb.posed ? 'Prochaine bouée ' : 'Première bouée à poser ') + nb.n + ' vers ' + hourFmt.format(new Date(nb.ms));
     hud.append(bb, document.createTextNode('Cap ' + String(Math.round(bearing(START.lat, START.lon, nb.lat, nb.lon)) % 360).padStart(3, '0') + '°, ' + Math.round(hav(START.lat, START.lon, nb.lat, nb.lon)) + ' Mn depuis le bateau'));
+  } else if (PG && PG.orders.some(o => o.ms > Date.now())) {
+    const o = PG.orders.find(x => x.ms > Date.now()), mins = Math.round((o.ms - Date.now()) / 60e3);
+    hud.hidden = false; hud.innerHTML = '';
+    const bb = document.createElement('b'); bb.textContent = 'Prochaine programmation vers ' + hourFmt.format(new Date(o.ms));
+    hud.append(bb, document.createTextNode(orderText(o) + ', ' + o.sail + ' (dans ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + String(mins % 60).padStart(2, '0') : mins + ' min') + ')'));
   } else hud.hidden = true;
   // Étiquettes, dans l'ordre d'importance : bateau, numéros de bouées, heures sur la route
   flagsDrawn.forEach(([x, y]) => taken.push({ x0: x - 3, y0: y - 21, x1: x + 14, y1: y + 3 }));
@@ -4051,7 +4074,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '93';
+const VERSION = '94';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4096,7 +4119,10 @@ function traceTo(r, flags) {
 }
 // Bouées posées avant la version 18 : on retrouve leur trace si la route affichée passe par toutes.
 function posedTrace() {
-  const p = state.posed; if (!p || !p.flags || !p.flags.length) return null;
+  const p = state.posed;
+  // Programmations enregistrées (sans bouées) : la trace prévue est celle de la route au moment de l'enregistrement.
+  if ((!p || !p.flags || !p.flags.length) && state.progs && state.progs.pts) return state.progs.pts;
+  if (!p || !p.flags || !p.flags.length) return null;
   if (p.pts) return p.pts;
   const r = results[selected];
   if (!r || !r.ok || !grid) return null;
@@ -4147,6 +4173,26 @@ $('#btnPosed').addEventListener('click', () => {
   saveState(); restoring = true; try { renderResults(); } finally { restoring = false; } renderPosed(); updateDash(); saveRoute();
 });
 
+// Programmations entrées dans le jeu : on garde leurs heures et la route prévue, pour les montrer sur la carte et suivre l'écart.
+const orderText = o => (o.mode === 'ang' ? 'Angle ' + o.val + '° ' + o.side : 'Cap ' + String(o.val).padStart(3, '0') + '°');
+function renderProgsSaved() {
+  const g = state.progs, el = $('#progsMsg');
+  $('#btnUnprogs').hidden = !g;
+  if (!g) { el.textContent = 'Touche ce bouton une fois les programmations entrées : elles s\'afficheront sur la carte, avec la route prévue.'; return; }
+  const left = g.orders.filter(o => o.ms > Date.now()).length;
+  el.textContent = g.orders.length + ' programmation' + (g.orders.length > 1 ? 's' : '') + ' enregistrée' + (g.orders.length > 1 ? 's' : '') + ' ' + clockFmt.format(new Date(g.at)) + (left ? ', dont ' + left + ' encore à venir' : ', toutes passées') + '. La dernière se termine ' + clockFmt.format(new Date(g.end)) + '.';
+}
+$('#btnProgs').addEventListener('click', () => {
+  const r = results[selected]; if (!progList.length || !r || !r.ok || !grid) return;
+  const orders = progList.map(g => ({ ms: atT(g.t0).getTime(), mode: g.mode, val: g.mode === 'ang' ? Math.round(Math.abs(g.twaAvg)) : Math.round(g.hdg) % 360, side: g.twaAvg > 0 ? 'bâbord' : 'tribord', sail: g.sail }));
+  const end = atT(progList[progList.length - 1].t1).getTime();
+  state.progs = { at: Date.now(), orders, end, pts: routePts(r).filter(q => q[0] <= end + 3600e3) };
+  // Programmations à la place des bouées : les anciennes bouées ne comptent plus.
+  state.posed = null; results.forEach(x => { delete x.change; delete x.keep; delete x.posedNow; });
+  saveState(); renderPosed(); renderProgsSaved(); updateDash(); drawMap();
+  setStatus('Programmations enregistrées : elles sont sur la carte (losanges violets), avec la route prévue.');
+});
+$('#btnUnprogs').addEventListener('click', () => { state.progs = null; saveState(); renderProgsSaved(); updateDash(); drawMap(); });
 // Bouées changées dans le jeu (une autre appli, ou à la main) : l'appli ne doit plus croire que le bateau suit les anciennes.
 $('#btnUnposed').addEventListener('click', () => {
   state.posed = null; results.forEach(x => { delete x.change; delete x.keep; delete x.posedNow; });
@@ -4644,6 +4690,7 @@ $('#about').textContent = 'Version ' + VERSION + '. Vent : modèle GFS de la NOA
 })();
 $('#course').addEventListener('change', e => { try { localStorage.setItem('routage-course', e.target.value); } catch (er) {} location.reload(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+try { renderProgsSaved(); } catch (e) {}
 applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
