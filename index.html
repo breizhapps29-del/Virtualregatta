@@ -4110,7 +4110,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '96';
+const VERSION = '97';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4229,7 +4229,7 @@ function extAt(P, ms) {
 function renderExt() {
   const E = state.ext, box = $('#gpxCmp'); box.textContent = ''; $('#gpxClear').hidden = !E;
   if (!E) return;
-  const r = results[selected], P = E.pts, row = (k, v) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = k; d.append(b, document.createTextNode(v)); box.append(d); };
+  const r = results[selected], P = E.pts, row = (k, v) => { const d = document.createElement('div'); const b = document.createElement('b'); b.textContent = k + ' : '; d.append(b, document.createTextNode(v)); box.append(d); };
   const eEnd = P[P.length - 1][0];
   let dist = 0; for (let i = 1; i < P.length; i++) dist += hav(P[i - 1][1], P[i - 1][2], P[i][1], P[i][2]);
   row('Route importée', (E.name || 'GPX') + ', calculée ' + clockFmt.format(new Date(P[0][0])) + ', ' + Math.round(dist) + ' Mn.');
