@@ -1751,6 +1751,14 @@ function computeRoute(cfg, samples, depT) {
     const sec = v.sec || 2.5, r = computeRoute1({ ...cfg, sec, secOff: (v.off || 0) * sec, fineH: v.fine || cfg.fineH }, samples, depT);
     if (!best || (r.ok && (!best.ok || r.arrT < best.arrT))) best = r;
   }
+  // Polissage (comme eSail4VR) : on reprend la meilleure route et on cherche plus finement dans un couloir de 80 Mn de part et d'autre,
+  // par cases de 2 Mn, caps tous les 3° et pas d'au plus 1 h 30. Deux passes, chacune autour de la route précédente.
+  const P = (typeof window !== 'undefined' && window.POLISH) || { n: cfg.thorough ? 2 : 0, w: 80, b: 2, dt: 1.5 };
+  for (let k = 0; k < P.n && best && best.ok; k++) {
+    const R = best.steps.map(q => ({ lat: q.lat0, lon: q.lon0, t: q.t0, hdg: q.hdg }));
+    const r = computeRoute1({ ...cfg, corr: { R, w: P.w, b: P.b, dt: P.dt } }, samples, depT);
+    if (r.ok && r.arrT < best.arrT - 1e-6) best = r; else break;
+  }
   return best;
 }
 function computeRoute1(cfg, samples, depT) {
@@ -1763,6 +1771,19 @@ function computeRoute1(cfg, samples, depT) {
   let front = [{ lat: start.lat, lon: start.lon, t: depT, parent: null, tack: 0, tackT: -1e9, sail: null, en: cfg.E0 == null ? 1 : cfg.E0, st: 0, step: null }];
   const headsFor = st => { const h = []; for (let a = 0; a < 360; a += st) h.push(a); return h; };
   const H5 = headsFor(5), H3 = headsFor(3);
+  // Polissage : recherche dans un couloir autour d'une première route (cfg.corr), avec des cases de quelques milles de large
+  // le long de la route au lieu de secteurs vus du départ (qui font plus de 100 Mn de large au loin).
+  const CR = cfg.corr ? cfg.corr.R : null, CW = cfg.corr ? cfg.corr.w : 0, CB = cfg.corr ? cfg.corr.b : 1;
+  const crossOf = (la, lo, t) => {
+    let lo2 = 0, hi = CR.length - 1;
+    while (lo2 < hi) { const m = (lo2 + hi) >> 1; if (CR[m].t < t - 18) lo2 = m + 1; else hi = m; }
+    let best = Infinity, bx = 0;
+    for (let i = lo2; i < CR.length && CR[i].t <= t + 18; i++) {
+      const d = hav(CR[i].lat, CR[i].lon, la, lo); if (d < best) { best = d; bx = i; }
+    }
+    if (best === Infinity) return null;
+    return best * Math.sin(angDiff(CR[bx].hdg, bearing(CR[bx].lat, CR[bx].lon, la, lo)) * D2R) || 0;
+  };
   for (let n = 0; n < maxSteps; n++) {
     const cand = new Map();
     let arrival = null;
@@ -1770,7 +1791,7 @@ function computeRoute1(cfg, samples, depT) {
     const el = front[0].t - depT;
     let fine = el < (cfg.fineH || 24);
     if (!fine && el < 72) { let s = 0; for (const p of front) s += samples(p.lat, p.lon, p.t).tws; fine = s / front.length < 10; }
-    const dt = fine ? Math.min(cfg.dt, 1) : cfg.dt, heads = fine ? H3 : H5;
+    const dt = fine ? Math.min(cfg.dt, 1) : CR ? Math.min(cfg.dt, cfg.corr.dt) : cfg.dt, heads = fine || CR ? H3 : H5;
     for (const p of front) {
       const w = samples(p.lat, p.lon, p.t);
       const ps = p.st || 0, aim = ps < NV ? VIA[ps].near(p.lat, p.lon) : G ? G.near(p.lat, p.lon) : tgt;
@@ -1812,7 +1833,9 @@ function computeRoute1(cfg, samples, depT) {
         let rem;
         if (ns < NV) { const q = VIA[ns].near(la, lo); rem = hav(la, lo, q.lat, q.lon); }
         else if (G) { const q = G.near(la, lo); rem = hav(la, lo, q.lat, q.lon); } else rem = hav(la, lo, tgt.lat, tgt.lon);
-        const key = ns * 100000 + Math.floor((bearing(start.lat, start.lon, la, lo) + OFF) / SEC);
+        let key;
+        if (CR) { const x = crossOf(la, lo, p.t + dt); if (x === null || Math.abs(x) > CW) continue; key = ns * 100000 + 50000 + Math.floor(x / CB); }
+        else key = ns * 100000 + Math.floor((bearing(start.lat, start.lon, la, lo) + OFF) / SEC);
         const ex = cand.get(key);
         if (ex && ex.rem <= rem) continue;
         if (isLand(la, lo) || !pathClear(p.lat, p.lon, la, lo) || walled(p.lat, p.lon, la, lo)) continue;
@@ -4028,7 +4051,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '92';
+const VERSION = '93';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
