@@ -3497,7 +3497,7 @@ function renderProgs(r) {
     const b = document.createElement('span');
     const ang = 'angle ' + Math.round(Math.abs(g.twaAvg)) + '° ' + (g.twaAvg > 0 ? 'bâbord' : 'tribord'), cap = 'cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '°';
     const until = ', ' + g.sail + ', jusqu\'à ' + hourFmt.format(atT(g.t1));
-    b.textContent = g.mode === 'ang' ? 'Angle' + ang.slice(5) : 'Cap' + cap.slice(3);
+    b.textContent = (g.mode === 'ang' ? 'Angle' + ang.slice(5) : 'Cap' + cap.slice(3)) + (g.mode === 'ang' ? ' · cadenas fermé' : ' · cadenas ouvert');
     const s = document.createElement('small'); s.className = 'kn';
     s.textContent = g.mode === 'ang' ? (g.upw ? 'au près : l\'angle, pas le cap (' + cap + ' avec le vent prévu)' : 'le cap tourne avec le vent (' + cap + ' au départ)') + until
       : 'cap fixe (' + ang + ' au départ)' + until;
@@ -4110,7 +4110,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '97';
+const VERSION = '98';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
