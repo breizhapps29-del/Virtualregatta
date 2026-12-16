@@ -481,6 +481,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <span><i class="sw hatch"></i>zone hachurée : GFS et modèle européen en désaccord (après la comparaison)</span>
       <span><i class="sw dash" style="--c:var(--muted)"></i>trace parcourue (journal)</span>
       <span><i class="sw" style="background:#3E9AD0"></i>route prévue de tes bouées posées, le rond creux est où tu devrais être</span>
+      <span><i class="fl" style="background:#7A3FC4"></i>losanges violets : changements de programmation (creux à entrer, pleins enregistrés)</span>
       <span><i class="sw dash" style="--c:#2EC4D6"></i>route importée (eSail4VR ou autre, fichier GPX) et son bateau à l'heure du curseur</span>
     </div>
     <div class="block race">
@@ -3912,8 +3913,20 @@ function drawMap() {
       });
       c.lineWidth = 7; c.strokeStyle = halo; c.stroke(); c.lineWidth = 3.5; c.strokeStyle = col(L.twaAvg > 0 ? '--port' : '--stbd'); c.stroke();
     });
-    // Points de manœuvre : losanges
-    legs.forEach((L, i) => {
+    // En course : les points où changer de programmation (losanges violets creux), sinon les manœuvres clés.
+    // Si des programmations sont enregistrées, ce sont elles qui s'affichent (losanges pleins, plus haut).
+    const showProg = racing() && progList.length > 1 && !PG;
+    if (showProg) {
+      const vio = theme === 'night' ? '#C9A2FF' : '#7A3FC4';
+      progList.forEach((g, i) => {
+        if (!i) return; const b = boatAt(r, g.t0); if (!b) return; const [x, y] = XY(b.lat, b.lon);
+        const o = { mode: g.mode, val: g.mode === 'ang' ? Math.round(Math.abs(g.twaAvg)) : Math.round(g.hdg) % 360, side: g.twaAvg > 0 ? 'bâbord' : 'tribord' };
+        mapHits.push({ x, y, r: 14, text: 'Programmation ' + (i + 1) + ' : ' + clockFmt.format(atT(g.t0)) + ', ' + orderText(o) + (o.mode === 'ang' ? ' (cadenas fermé)' : ' (cadenas ouvert)') + ', ' + g.sail + '.' });
+        c.fillStyle = col('--surface'); c.strokeStyle = vio; c.lineWidth = 2.2;
+        c.beginPath(); c.moveTo(x, y - 7); c.lineTo(x + 6, y); c.lineTo(x, y + 7); c.lineTo(x - 6, y); c.closePath(); c.fill(); c.stroke();
+      });
+    }
+    if (!showProg && !PG) legs.forEach((L, i) => {
       if (!i) return; const s = L.steps[0], [x, y] = XY(s.lat0, s.lon0);
       mapHits.push({ x, y, r: 14, text: (Math.sign(L.twaAvg) !== Math.sign(legs[i - 1].twaAvg) ? (Math.abs(L.twaAvg) > 90 ? 'Empannage' : 'Virement') : 'Changement de cap') + ' ' + clockFmt.format(atT(s.t0)) + ' : cap ' + Math.round(s.hdg) + '°, vent à ' + Math.round(Math.abs(L.twaAvg)) + '° ' + (L.twaAvg > 0 ? 'bâbord' : 'tribord') + ', ' + s.tws.toFixed(0) + ' nds' + (s.en != null && state.penMode !== 'manual' ? ', énergie ' + Math.round(s.en * 100) + ' % avant' : '') + '.' });
       c.fillStyle = col('--surface'); c.strokeStyle = ink; c.lineWidth = 1.6;
@@ -4110,7 +4123,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '98';
+const VERSION = '99';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
