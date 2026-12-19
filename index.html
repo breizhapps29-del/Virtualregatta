@@ -17,7 +17,7 @@
 :root{
   --bg:#08131C; --surface:#0F2130; --surface-2:#0B1924; --fg:#E6EEF3; --muted:#8EA6B6; --soft:#B9CCD8; --line:#1E3547;
   --accent:#F2B441; --accent-fg:#1A1304; --digit:#F2B441; --wind:#5FD3E6;
-  --sea:#0B1E2B; --land:#1D2E38; --coast:#36505F;
+  --sea:#0B1E2B; --land:#2E3D35; --coast:#5E7F6E;
   --port:#FF7A6E; --stbd:#4FD08C; --warn:#F0B35A; --warn-bg:#2A2212; --bad:#FF8A80;
   --ok-bg:#10301F; --ok-line:#2A6A45; --ok-fg:#7FE3AA; --chg-bg:#33240C; --chg-line:#7A5418; --chg-fg:#FFC56B;
   --w1:#6F8799; --w2:#4FB6D8; --w3:#B79CF2; --w4:#FF8A80;
@@ -31,7 +31,7 @@
 :root[data-theme="light"]{
   --bg:#E9EFF2; --surface:#FAFCFD; --surface-2:#F1F5F7; --fg:#0E2233; --muted:#56697A; --soft:#33495B; --line:#C9D5DC;
   --accent:#0B5A75; --accent-fg:#FFFFFF; --digit:#0E2233; --wind:#0B6E86;
-  --sea:#D7E6EE; --land:#CBD3C6; --coast:#8E9E8C;
+  --sea:#D7E6EE; --land:#DDD5BE; --coast:#9A8F6F;
   --port:#B3312A; --stbd:#18774C; --warn:#855000; --warn-bg:#F8ECD3; --bad:#B3312A;
   --ok-bg:#E3F2E9; --ok-line:#9CCBAF; --ok-fg:#15633F; --chg-bg:#F8ECD3; --chg-line:#E2C58C; --chg-fg:#7A4A00;
   --w1:#7C93A6; --w2:#1F7FA8; --w3:#7A4FB5; --w4:#C2372C;
@@ -120,6 +120,8 @@ button.mini{min-height:40px;padding:6px 14px;font-size:.9rem}
 .mapwrap{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--sea);position:relative}
 canvas{display:block;width:100%}
 #map{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+#flow{position:absolute;left:0;top:0;pointer-events:none}
+.mapctl button[aria-pressed="false"]{opacity:.55}
 .mapctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}
 .mapctl button{width:44px;height:44px;padding:0;font-size:1.3rem;line-height:1;background:color-mix(in srgb,var(--surface) 88%,transparent);border-radius:12px;backdrop-filter:blur(4px)}
 .mapctl button.txt{font-size:.74rem;font-weight:600}
@@ -275,6 +277,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
+<script src="geo/geo.js"></script>
 </head>
 <body>
 <div class="page">
@@ -457,12 +460,14 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
     <div class="maphud" id="mapHud" hidden></div>
     <div class="mapwrap">
       <canvas id="map" aria-label="Carte du vent et de la route"></canvas>
+      <canvas id="flow" aria-hidden="true"></canvas>
       <div class="mapctl">
         <button id="zin" type="button" aria-label="Zoom avant">+</button>
         <button id="zout" type="button" aria-label="Zoom arrière">−</button>
         <button id="zfit" class="txt" type="button">Tout</button>
         <button id="tnow" class="txt" type="button" aria-label="Revenir à maintenant">Mnt</button>
         <button id="tfull" class="txt" type="button" aria-label="Carte en plein écran">Plein</button>
+        <button id="zflow" class="txt" type="button" aria-pressed="true" aria-label="Vent animé">Flux</button>
       </div>
       <div class="fullinfo" id="fullinfo" hidden></div>
     </div>
@@ -3678,28 +3683,62 @@ function renderResults() {
 }
 
 /* ---------- Carte ---------- */
-let pv = null, mapW = 0, mapH = 0, raf = 0;
+let pv = null, mapW = 0, mapH = 0, raf = 0, mapDragging = false;
+/* Carte en globe (projection orthographique) : pv.cLat, pv.cLon = point au centre de l'écran, pv.sc = pixels par degré au centre.
+   Le rayon du globe vaut sc × 180 / π. Les tracés passent par d3-geo (geo/geo.js), qui coupe proprement au bord du globe. */
+const HID = [-1e4, -1e4];
+const globeR = () => pv.sc * 180 / Math.PI;
+const minSc = () => Math.min(mapW || 360, mapH || 360) * 0.42 * Math.PI / 180;
 function fitAll() {
   const tgt = target(), pts = [[START.lat, START.lon]];
   if (!isNaN(tgt.lat) && !isNaN(tgt.lon)) pts.push([tgt.lat, tgt.lon]);
   [goalGate(), viaGate()].forEach(g => { if (g) gateEnds(g).forEach(p => pts.push([p.lat, p.lon])); });
+  (typeof marksAhead === 'function' ? marksAhead() : []).forEach(p => pts.push([p.lat, p.lon]));
   const r = results[selected]; if (r && r.ok) r.steps.forEach(s => pts.push([s.lat0, s.lon0]));
-  let la0 = Math.min(...pts.map(p => p[0])) - 3, la1 = Math.max(...pts.map(p => p[0])) + 3;
-  let lo0 = Math.min(...pts.map(p => p[1])) - 5, lo1 = Math.max(...pts.map(p => p[1])) + 3;
-  const k = Math.cos(((la0 + la1) / 2) * D2R), sc = Math.min(mapW / ((lo1 - lo0) * k), mapH / (la1 - la0));
-  pv = { cLat: (la0 + la1) / 2, cLon: (lo0 + lo1) / 2, sc: Math.min(Math.max(sc, 4), 400), k };
-  // Pas de carte au-delà de 78° de latitude : on recentre si la vue déborde.
-  const half = mapH / 2 / pv.sc;
-  if (pv.cLat - half < -78) pv.cLat = Math.min(-78 + half, 0);
-  if (pv.cLat + half > 78) pv.cLat = Math.max(78 - half, 0);
+  // Centre : moyenne des points sur la sphère.
+  let X = 0, Y = 0, Z = 0;
+  pts.forEach(([la, lo]) => { const a = la * D2R, b = lo * D2R; X += Math.cos(a) * Math.cos(b); Y += Math.cos(a) * Math.sin(b); Z += Math.sin(a); });
+  pv = { cLat: Math.atan2(Z, Math.hypot(X, Y)) / D2R, cLon: Math.atan2(Y, X) / D2R, sc: 10 };
+  pv.cLat = Math.max(-80, Math.min(80, pv.cLat));
+  // Le globe est linéaire en rayon : on mesure l'étendue à sc = 10, puis on agrandit pour remplir l'écran.
+  let mx = 0, my = 0, back = false;
+  pts.forEach(([la, lo]) => { if (!vis(la, lo)) { back = true; return; } const [x, y] = XY(la, lo); mx = Math.max(mx, Math.abs(x - mapW / 2)); my = Math.max(my, Math.abs(y - mapH / 2)); });
+  const f = back ? 0 : Math.min((mapW / 2 - 60) / Math.max(mx, 1e-6), (mapH / 2 - 40) / Math.max(my, 1e-6));
+  pv.sc = Math.min(Math.max(10 * f, minSc()), 400);
 }
-function XY(lat, lon) { return [mapW / 2 + (lon - pv.cLon) * pv.k * pv.sc, mapH / 2 - (lat - pv.cLat) * pv.sc]; }
-function LL(x, y) { return [pv.cLat - (y - mapH / 2) / pv.sc, pv.cLon + (x - mapW / 2) / (pv.k * pv.sc)]; }
+// Le point est-il sur la face visible du globe ?
+function vis(lat, lon) {
+  const a = lat * D2R, a0 = pv.cLat * D2R, d = (lon - pv.cLon) * D2R;
+  return Math.sin(a0) * Math.sin(a) + Math.cos(a0) * Math.cos(a) * Math.cos(d) >= 0;
+}
+// Position à l'écran ; un point caché derrière le globe part hors de l'écran (rien n'y est dessiné ni touché).
+function XY(lat, lon) {
+  const a = lat * D2R, a0 = pv.cLat * D2R, d = (lon - pv.cLon) * D2R, R = globeR();
+  if (Math.sin(a0) * Math.sin(a) + Math.cos(a0) * Math.cos(a) * Math.cos(d) < 0) return HID;
+  return [mapW / 2 + R * Math.cos(a) * Math.sin(d), mapH / 2 - R * (Math.cos(a0) * Math.sin(a) - Math.sin(a0) * Math.cos(a) * Math.cos(d))];
+}
+// Point du globe sous un pixel ; hors du globe : [NaN, NaN]. La longitude reste proche de celle du centre.
+function LL(x, y) {
+  const R = globeR(), px = x - mapW / 2, py = mapH / 2 - y, rho = Math.hypot(px, py);
+  if (rho > R) return [NaN, NaN];
+  if (rho < 1e-9) return [pv.cLat, pv.cLon];
+  const c = Math.asin(rho / R), a0 = pv.cLat * D2R, sc = Math.sin(c), cc = Math.cos(c);
+  const lat = Math.asin(Math.max(-1, Math.min(1, cc * Math.sin(a0) + py * sc * Math.cos(a0) / rho))) / D2R;
+  const lon = pv.cLon + Math.atan2(px * sc, rho * cc * Math.cos(a0) - py * sc * Math.sin(a0)) / D2R;
+  return [lat, lon];
+}
+function panBy(dx, dy) {
+  pv.cLon -= dx / pv.sc / Math.max(Math.cos(pv.cLat * D2R), 0.25);
+  pv.cLon = ((pv.cLon + 540) % 360) - 180;
+  pv.cLat = Math.max(-85, Math.min(85, pv.cLat + dy / pv.sc));
+}
 function zoomAt(x, y, f) {
-  const [la, lo] = LL(x, y), sc = Math.min(Math.max(pv.sc * f, 4), 400);
-  pv.sc = sc; pv.cLon = lo - (x - mapW / 2) / (pv.k * sc); pv.cLat = la + (y - mapH / 2) / sc;
+  const ll = LL(x, y), sc = Math.min(Math.max(pv.sc * f, minSc()), 400);
+  pv.sc = sc;
+  if (isNaN(ll[0])) return;
+  // Garde sous le doigt le point qui y était.
+  for (let k = 0; k < 3; k++) { const p = XY(ll[0], ll[1]); if (p === HID) break; panBy(x - p[0], y - p[1]); }
 }
-function panBy(dx, dy) { pv.cLon -= dx / (pv.k * pv.sc); pv.cLat = Math.max(-80, Math.min(80, pv.cLat + dy / pv.sc)); }
 function sched() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawMap(); }); }
 const curT = () => num($('#tsl').value) || 0;
 function inGrid(lat, lon) { const g = grid; return lat >= g.lat0 && lat <= g.lat0 + (g.nLat - 1) * g.d && lon >= g.lon0 && lon <= g.lon0 + (g.nLon - 1) * g.d; }
@@ -3748,6 +3787,41 @@ const isNight = () => { const v = getComputedStyle(document.documentElement).get
 const fmtLat = la => Math.abs(Math.round(la)) + '°' + (la > 0.01 ? 'N' : la < -0.01 ? 'S' : '');
 const fmtLon = lo => { const x = Math.round(normLon(lo)); return Math.abs(x) + '°' + (x > 0 && x < 180 ? 'E' : x < 0 ? 'O' : ''); };
 let fieldCv = null, mapHits = [];
+let flowOn = (() => { try { return localStorage.getItem('routage-flow') !== '0'; } catch (e) { return true; } })(), flowP = [], flowRaf = 0, flowLast = 0, flowDisk = null;
+// Terres du monde (Natural Earth, via world-atlas) : 1:50 000 000 partout, 1:10 000 000 quand on zoome près des côtes.
+let LAND_GEO = null, LAND_HI = null, landHiBusy = false;
+const HAS_GEO = typeof GEO !== 'undefined';
+function landLoad() {
+  if (!HAS_GEO || LAND_GEO) return;
+  fetch('geo/land-50m.json').then(r => r.json()).then(t => { LAND_GEO = GEO.feature(t, t.objects.land); sched(); }).catch(() => {});
+}
+function landHiLoad() {
+  if (!HAS_GEO || LAND_HI || landHiBusy) return; landHiBusy = true;
+  fetch('geo/land-10m.json').then(r => r.json()).then(t => {
+    const f = GEO.feature(t, t.objects.land), polys = [];
+    (f.features || [f]).forEach(ft => { const g = ft.geometry || ft; (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).forEach(rings => { let P = { type: 'Polygon', coordinates: rings }; if (GEO.geoArea(P) > 2 * Math.PI) P = { type: 'Polygon', coordinates: rings.map(r => r.slice().reverse()) }; P.bb = GEO.geoBounds(P); polys.push(P); }); });
+    LAND_HI = polys; sched();
+  }).catch(() => { landHiBusy = false; });
+}
+landLoad();
+// Polygone [lat, lon] → GeoJSON, dans le sens que d3 attend (sinon il remplit tout le reste du globe).
+const geoPolyCache = new WeakMap();
+function geoPoly(pts) {
+  let P = geoPolyCache.get(pts); if (P) return P;
+  const ring = pts.map(p => [p[1], p[0]]); ring.push(ring[0]);
+  P = { type: 'Polygon', coordinates: [ring] };
+  if (GEO.geoArea(P) > 2 * Math.PI) P = { type: 'Polygon', coordinates: [ring.slice().reverse()] };
+  geoPolyCache.set(pts, P); return P;
+}
+// Point sous le soleil (déclinaison et longitude), pour l'ombre de la nuit.
+function subSolar(ms) {
+  const d = new Date(ms), doy = (ms - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5;
+  const g = 2 * Math.PI / 365.25 * (doy - 1 + (d.getUTCHours() - 12) / 24);
+  const dec = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+  const eot = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+  const min = d.getUTCHours() * 60 + d.getUTCMinutes() + d.getUTCSeconds() / 60;
+  return [-(min + eot - 720) / 4, dec / D2R];
+}
 function drawMap() {
   const cv = $('#map'), W = cv.clientWidth; if (!W) return;
   mapW = W;
@@ -3775,8 +3849,26 @@ function drawMap() {
   };
   const fBody = col('--font-body'), t = curT();
   const wb = $('#wbar'); if (wb) wb.style.background = 'linear-gradient(90deg,' + WIND_SCALE[theme].map(([v, h]) => h + ' ' + (v / 40 * 100) + '%').join(',') + ')';
+  const R = globeR(), CX = W / 2, CY = H / 2;
+  const PROJ = HAS_GEO ? GEO.geoOrthographic().scale(R).translate([CX, CY]).rotate([-pv.cLon, -pv.cLat]).clipAngle(90).precision(0.4) : null;
+  const PATH = PROJ ? GEO.geoPath(PROJ, c) : null;
+  const gline = pts => { c.beginPath(); if (PATH) PATH({ type: 'LineString', coordinates: pts.map(p => [p[1], p[0]]) }); };
+  // Espace autour du globe, puis l'océan avec un léger relief de sphère.
+  const space = c.createRadialGradient(CX, CY, R * 0.9, CX, CY, Math.max(W, H));
+  space.addColorStop(0, theme === 'night' ? '#0B1622' : '#DCE6EE'); space.addColorStop(1, theme === 'night' ? '#03070C' : '#B9C9D6');
+  c.fillStyle = space; c.fillRect(0, 0, W, H);
+  if (R < Math.hypot(W, H)) {
+    const glow = c.createRadialGradient(CX, CY, R * 0.98, CX, CY, R * 1.12);
+    glow.addColorStop(0, theme === 'night' ? 'rgba(90,170,230,0.45)' : 'rgba(120,180,230,0.55)'); glow.addColorStop(1, 'rgba(90,170,230,0)');
+    c.fillStyle = glow; c.beginPath(); c.arc(CX, CY, R * 1.12, 0, 7); c.fill();
+  }
+  c.save(); c.beginPath(); c.arc(CX, CY, R, 0, 7); c.clip();
   c.fillStyle = sea; c.fillRect(0, 0, W, H);
-  const [laT, loL] = LL(0, 0), [laB, loR] = LL(W, H);
+  // Étendue visible en latitude / longitude (pour le quadrillage et les terres détaillées).
+  const edge = []; for (let k = 0; k <= 16; k++) { const f = k / 16; edge.push(LL(f * W, 0), LL(f * W, H), LL(0, f * H), LL(W, f * H)); }
+  const whole = edge.some(p => isNaN(p[0])), okE = edge.filter(p => !isNaN(p[0])).concat([LL(CX, CY)]);
+  const laT = whole ? Math.min(90, pv.cLat + 90) : Math.max(...okE.map(p => p[0])), laB = whole ? Math.max(-90, pv.cLat - 90) : Math.min(...okE.map(p => p[0]));
+  const loL = whole ? pv.cLon - 180 : Math.min(...okE.map(p => p[1])), loR = whole ? pv.cLon + 180 : Math.max(...okE.map(p => p[1]));
 
   // 1. Force du vent en fond de carte
   if (grid) {
@@ -3808,58 +3900,84 @@ function drawMap() {
     c.restore();
   }
   // 2. Quadrillage
-  const span = Math.max(laT - laB, loR - loL), gstep = span > 60 ? 20 : span > 40 ? 10 : span > 18 ? 5 : span > 8 ? 2 : 1;
+  const span = Math.max(laT - laB, loR - loL), gstep = span > 120 ? 30 : span > 60 ? 20 : span > 40 ? 10 : span > 18 ? 5 : span > 8 ? 2 : 1;
   c.strokeStyle = theme === 'night' ? 'rgba(143,165,181,0.18)' : 'rgba(14,34,51,0.12)'; c.lineWidth = 1;
-  for (let la = Math.ceil(laB / gstep) * gstep; la <= laT; la += gstep) { const y = Math.round(XY(la, 0)[1]) + 0.5; c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
-  for (let lo = Math.ceil(loL / gstep) * gstep; lo <= loR; lo += gstep) { const x = Math.round(XY(0, lo)[0]) + 0.5; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
-
-  // 3. Terres, dessinées aussi un tour plus loin quand la carte passe ±180°
-  c.fillStyle = col('--land'); c.strokeStyle = col('--coast'); c.lineWidth = 1;
-  for (const off of [-360, 0, 360]) {
-    if (loR < -180 + off - 5 || loL > 180 + off + 5) continue;
-    LAND.forEach(poly => { if (poly.zone) return; c.beginPath(); poly.forEach((p, i) => { const [x, y] = XY(p[0], p[1] + off); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fill(); c.stroke(); });
-    // Zones interdites de la course : rouge, comme dans le jeu
-    LAND.forEach(poly => { if (!poly.zone) return; c.save(); c.beginPath(); poly.forEach((p, i) => { const [x, y] = XY(p[0], p[1] + off); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath();
-      c.fillStyle = 'rgba(224,69,58,0.28)'; c.fill(); c.strokeStyle = '#E0453A'; c.lineWidth = 2; c.stroke(); c.restore(); });
+  if (PATH) {
+    const ML = [];
+    for (let lo = Math.ceil(loL / gstep) * gstep; lo <= loR; lo += gstep) { const m = []; for (let la = -80; la <= 80; la += 2) m.push([lo, la]); ML.push(m); }
+    for (let la = Math.max(-80, Math.ceil(laB / gstep) * gstep); la <= Math.min(80, laT); la += gstep) { const m = []; for (let lo = loL; lo <= loR + 0.01; lo += Math.max(1, (loR - loL) / 90)) m.push([lo, la]); ML.push(m); }
+    c.beginPath(); PATH({ type: 'MultiLineString', coordinates: ML }); c.stroke();
   }
 
-  // Antarctique, d'après sa côte approchée
-  if (laB < -55) {
-    const n = 160, ap = []; for (let k = 0; k <= n; k++) { const lo = loL + (loR - loL) * k / n; ap.push(XY(antLat(lo), lo)); }
-    c.fillStyle = theme === 'night' ? '#D9E2E8' : '#F4F7F9'; c.strokeStyle = col('--coast'); c.lineWidth = 1;
-    c.beginPath(); ap.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.lineTo(W + 5, H + 5); c.lineTo(-5, H + 5); c.closePath(); c.fill();
-    c.beginPath(); ap.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke();
+  // 3. Terres du monde entier, puis zones interdites de la course
+  c.fillStyle = col('--land'); c.strokeStyle = col('--coast'); c.lineWidth = 1; c.lineJoin = 'round';
+  if (PATH) {
+    if (pv.sc > 22) landHiLoad();
+    const hi = LAND_HI && pv.sc > 22 && !whole && !mapDragging;
+    c.beginPath();
+    if (hi) {
+      const inView = b => { const [[w, so], [e, no]] = b, e2 = e < w ? e + 360 : e; if (no < laB || so > laT) return false; return [-360, 0, 360].some(k => w + k <= loR && e2 + k >= loL); };
+      LAND_HI.forEach(P => { if (inView(P.bb)) PATH(P); });
+    } else if (LAND_GEO) PATH(LAND_GEO);
+    else LAND.forEach(poly => { if (!poly.zone) PATH(geoPoly(poly)); });
+    c.fill(); c.stroke();
+    LAND.forEach(poly => { if (!poly.zone) return; c.beginPath(); PATH(geoPoly(poly)); c.fillStyle = 'rgba(224,69,58,0.28)'; c.fill(); c.strokeStyle = '#E0453A'; c.lineWidth = 2; c.stroke(); });
   }
   // 4. Zone des glaces : hachures sous la limite
-  if (ICE && laB < -35) {
-    const n = 120, pts = []; for (let k = 0; k <= n; k++) { const lo = loL + (loR - loL) * k / n; pts.push(XY(iceLat(lo), lo)); }
-    if (pts.some(p => p[1] < H)) {
-      const bad = col('--bad');
-      c.save(); c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.lineTo(W, H + 10); c.lineTo(0, H + 10); c.closePath(); c.clip();
-      c.fillStyle = theme === 'night' ? 'rgba(10,18,26,0.55)' : 'rgba(255,255,255,0.45)'; c.fillRect(0, 0, W, H);
-      c.strokeStyle = bad; c.globalAlpha = 0.35; c.lineWidth = 1; c.beginPath();
-      for (let x = -H; x < W; x += 10) { c.moveTo(x, H); c.lineTo(x + H, 0); } c.stroke(); c.restore();
-      c.strokeStyle = bad; c.lineWidth = 2; c.setLineDash([7, 4]); c.beginPath(); pts.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.stroke(); c.setLineDash([]);
-      const mid = pts[Math.round(n * 0.3)]; if (mid[1] > 20 && mid[1] < H - 10) place('Limite des glaces', mid[0], mid[1] + 8, '600 11px ' + fBody, bad);
-    }
+  if (ICE && PATH && laB < -35) {
+    const line = []; for (let lo = -180; lo <= 180; lo += 2) line.push([iceLat(lo), lo]);
+    const bad = col('--bad'), ring = line.map(p => [p[1], p[0]]).concat([[180, -89.9], [0, -89.9], [-180, -89.9], [-180, line[0][0]]]);
+    let P = { type: 'Polygon', coordinates: [ring] }; if (GEO.geoArea(P) > 2 * Math.PI) P = { type: 'Polygon', coordinates: [ring.slice().reverse()] };
+    c.save(); c.beginPath(); PATH(P); c.clip();
+    c.fillStyle = theme === 'night' ? 'rgba(10,18,26,0.55)' : 'rgba(255,255,255,0.45)'; c.fillRect(0, 0, W, H);
+    c.strokeStyle = bad; c.globalAlpha = 0.35; c.lineWidth = 1; c.beginPath();
+    for (let x = -H; x < W; x += 10) { c.moveTo(x, H); c.lineTo(x + H, 0); } c.stroke(); c.restore();
+    c.strokeStyle = bad; c.lineWidth = 2; c.setLineDash([7, 4]); gline(line); c.stroke(); c.setLineDash([]);
+    const mid = XY(iceLat(pv.cLon), pv.cLon); if (mid[1] > 20 && mid[1] < H - 10) place('Limite des glaces', mid[0], mid[1] + 8, '600 11px ' + fBody, bad);
   }
-
-  // 5. Flèches du vent, une seule couleur : la force se lit sur le fond
-  if (grid) {
+  // 5. Flèches du vent, une seule couleur : la force se lit sur le fond (remplacées par le vent animé quand il est allumé)
+  if (grid && !flowOn) {
     const STEP = 34; c.strokeStyle = c.fillStyle = theme === 'night' ? 'rgba(228,236,241,0.78)' : 'rgba(14,34,51,0.62)'; c.lineWidth = 1.4; c.lineCap = 'round';
     for (let y = STEP / 2; y < H; y += STEP) for (let x = STEP / 2; x < W; x += STEP) {
       const [la, lo] = LL(x, y); if (!inGrid(la, lo) || isLand(la, lo)) continue;
       const w = windGrid(la, lo, t); if (w.tws < 1) continue;
-      const a = ((w.twd + 180) % 360) * D2R, dx = Math.sin(a), dy = -Math.cos(a), L = Math.min(8 + w.tws * 0.5, 22), x1 = x + dx * L / 2, y1 = y + dy * L / 2;
+      const q = dest(la, lo, (w.twd + 180) % 360, 6), pq = XY(q[0], q[1]); if (pq === HID) continue;
+      let dx = pq[0] - x, dy = pq[1] - y; const n = Math.hypot(dx, dy); if (n < 1e-6) continue; dx /= n; dy /= n;
+      const L = Math.min(8 + w.tws * 0.5, 22), x1 = x + dx * L / 2, y1 = y + dy * L / 2;
       c.beginPath(); c.moveTo(x - dx * L / 2, y - dy * L / 2); c.lineTo(x1, y1); c.stroke();
       c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - dx * 5 + dy * 3, y1 - dy * 5 - dx * 3); c.lineTo(x1 - dx * 5 - dy * 3, y1 - dy * 5 + dx * 3); c.closePath(); c.fill();
     }
   }
 
-  // Étiquettes du quadrillage, par-dessus le fond
+  // Nuit : ombre sur la moitié du globe où il fait nuit à l'heure du curseur.
+  if (PATH && grid) {
+    const [sl, sd] = subSolar(grid.t0 + t * 3600e3);
+    c.beginPath(); PATH(GEO.geoCircle().center([sl + 180, -sd]).radius(90)());
+    c.fillStyle = theme === 'night' ? 'rgba(0,4,12,0.32)' : 'rgba(14,34,51,0.16)'; c.fill();
+  }
+  // Relief de sphère : bord du globe légèrement assombri.
+  { const sh = c.createRadialGradient(CX - R * 0.3, CY - R * 0.35, R * 0.1, CX, CY, R * 1.02);
+    sh.addColorStop(0, 'rgba(255,255,255,0.06)'); sh.addColorStop(0.7, 'rgba(0,0,0,0)'); sh.addColorStop(1, theme === 'night' ? 'rgba(0,0,0,0.35)' : 'rgba(14,34,51,0.18)');
+    c.fillStyle = sh; c.fillRect(CX - R - 2, CY - R - 2, 2 * R + 4, 2 * R + 4); }
+  c.restore();
+  if (R < Math.hypot(W, H) / 2) { c.strokeStyle = theme === 'night' ? 'rgba(150,200,240,0.35)' : 'rgba(14,34,51,0.25)'; c.lineWidth = 1; c.beginPath(); c.arc(CX, CY, R, 0, 7); c.stroke(); }
+
+  // Étiquettes du quadrillage : latitudes sur le côté gauche du globe visible, longitudes en bas.
   c.textBaseline = 'alphabetic';
-  for (let la = Math.ceil(laB / gstep) * gstep; la <= laT; la += gstep) { const y = XY(la, 0)[1]; if (y > 14 && y < H - 18) label(fmtLat(la), 6, y - 4, '500 11px ' + fBody, col('--muted')); }
-  for (let lo = Math.ceil(loL / gstep) * gstep; lo <= loR; lo += gstep) { const x = XY(0, lo)[0]; if (x > 40 && x < W - 56) label(fmtLon(lo), x + 4, H - 6, '500 11px ' + fBody, col('--muted')); }
+  const edgeOf = (fn, n) => { let last = null; for (let k = 0; k <= n; k++) { const q = fn(k), p = XY(q[0], q[1]); if (p === HID || p[0] < 30 || p[1] > H - 20) break; last = p; } return last; };
+  if (whole) {
+    // Globe entier : latitudes le long du méridien central, longitudes le long de l'équateur (ou du parallèle central).
+    const pl = Math.abs(pv.cLat) < 50 ? 0 : pv.cLat;
+    for (let la = -60; la <= 60; la += gstep) { const p = XY(la, pv.cLon); if (p !== HID && la !== pl) label(fmtLat(la), p[0] + 4, p[1] - 3, '500 10px ' + fBody, col('--muted')); }
+    for (let lo = Math.ceil((pv.cLon - 80) / gstep) * gstep; lo <= pv.cLon + 80; lo += gstep) { const p = XY(pl, lo); if (p !== HID) label(fmtLon(lo), p[0] + 3, p[1] + 12, '500 10px ' + fBody, col('--muted')); }
+  } else for (let la = Math.max(-80, Math.ceil(laB / gstep) * gstep); la <= Math.min(80, laT); la += gstep) {
+    if (!vis(la, pv.cLon)) continue;
+    const p = edgeOf(k => [la, pv.cLon - k], 180); if (p && p[1] > 14 && p[1] < H - 18) label(fmtLat(la), Math.max(6, p[0] - 2), p[1] - 4, '500 11px ' + fBody, col('--muted'));
+  }
+  if (!whole) for (let lo = Math.ceil(loL / gstep) * gstep; lo <= loR; lo += gstep) {
+    if (!vis(pv.cLat, lo)) continue;
+    const p = edgeOf(k => [pv.cLat - k * 0.5, lo], 340); if (p && p[0] > (p[1] > H - 50 ? 150 : 40) && p[0] < W - 56) label(fmtLon(lo), p[0] + 4, Math.min(H - 6, p[1] - 4), '500 11px ' + fBody, col('--muted'));
+  }
 
   const tgt = target(), r = results[selected], showRoute = r && r.ok && !$('#results').hidden;
   const [sx, sy] = XY(START.lat, START.lon); reserve(sx, sy, 12);
@@ -3867,30 +3985,28 @@ function drawMap() {
   // 6. Calcul précédent
   if (racing() && prevPlan && showRoute) {
     c.strokeStyle = col('--muted'); c.lineWidth = 2; c.setLineDash([5, 5]); c.beginPath();
-    prevPlan.pts.forEach((p, i) => { const [x, y] = XY(p[1], p[2]); i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    c.stroke(); c.setLineDash([]);
+    gline(prevPlan.pts.map(p => [p[1], p[2]])); c.stroke(); c.setLineDash([]);
   }
   // Route calculée avec le modèle européen, en pointillés
   if (showRoute && ecRoute && ecRoute.ok) {
-    c.strokeStyle = theme === 'night' ? '#C79BFF' : '#7B3FC4'; c.lineWidth = 2.2; c.setLineDash([6, 4]); c.beginPath();
-    ecRoute.steps.forEach((s, i) => { const [x, y] = XY(s.lat0, s.lon0); i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    const e = ecRoute.end || tgt; { const [x, y] = XY(e.lat, e.lon); c.lineTo(x, y); } c.stroke(); c.setLineDash([]);
+    c.strokeStyle = theme === 'night' ? '#C79BFF' : '#7B3FC4'; c.lineWidth = 2.2; c.setLineDash([6, 4]);
+    const e = ecRoute.end || tgt; gline(ecRoute.steps.map(s => [s.lat0, s.lon0]).concat([[e.lat, e.lon]])); c.stroke(); c.setLineDash([]);
   }
   // Trace déjà parcourue, d'après le journal de course
   const track = racing() ? (state.log || []).filter(x => raceMs() !== null && x.at > raceMs()).map(x => ({ lat: x.lat, lon: x.lon })) : [];
   // Longitudes rendues continues en remontant depuis le bateau, pour que la trace ne saute pas à ±180°.
   for (let i = track.length - 1, ref = START.lon; i >= 0; i--) { track[i].lon += 360 * Math.round((ref - track[i].lon) / 360); ref = track[i].lon; }
   if (track.length > 1) {
-    c.strokeStyle = ink; c.globalAlpha = 0.55; c.lineWidth = 1.6; c.setLineDash([2, 4]); c.beginPath();
-    track.forEach((x, i) => { const [px, py] = XY(x.lat, x.lon); i ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = ink; c.globalAlpha = 0.55; c.lineWidth = 1.6; c.setLineDash([2, 4]);
+    gline(track.map(x => [x.lat, x.lon])); c.stroke(); c.setLineDash([]);
     c.fillStyle = ink; track.forEach(x => { const [px, py] = XY(x.lat, x.lon); c.beginPath(); c.arc(px, py, 1.8, 0, 7); c.fill(); }); c.globalAlpha = 1;
   }
   // Route prévue au moment de poser les bouées : on y compare la trace réelle.
   const planCol = theme === 'night' ? '#6CC3F0' : '#1F6FA8';
   const plan = racing() && START !== OUESSANT ? posedTrace() : null;
   if (plan && plan.length > 1) {
-    c.strokeStyle = planCol; c.globalAlpha = 0.85; c.lineWidth = 2; c.beginPath();
-    plan.forEach((q, i) => { const [x, y] = XY(q[1], uw(q[2])); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.globalAlpha = 1;
+    c.strokeStyle = planCol; c.globalAlpha = 0.85; c.lineWidth = 2;
+    gline(plan.map(q => [q[1], q[2]])); c.stroke(); c.globalAlpha = 1;
   }
   // Programmations enregistrées : un losange violet à l'endroit prévu de chaque changement d'ordre.
   const PG = racing() && state.progs && !(state.posed && state.posed.flags && state.posed.flags.length) ? state.progs : null;
@@ -3911,12 +4027,9 @@ function drawMap() {
     c.lineJoin = 'round'; c.lineCap = 'round';
     const legs = r.view || r.legs;
     legs.forEach(L => {
-      c.beginPath();
-      L.steps.forEach((s, i) => {
-        if (i === 0) { const [x, y] = XY(s.lat0, s.lon0); c.moveTo(x, y); }
-        const e = s === r.steps[r.steps.length - 1] ? [(r.end || tgt).lat, (r.end || tgt).lon] : dest(s.lat0, s.lon0, s.hdg, s.bs * (s.t1 - s.t0));
-        const [x, y] = XY(e[0], e[1]); c.lineTo(x, y);
-      });
+      const pts = [[L.steps[0].lat0, L.steps[0].lon0]];
+      L.steps.forEach(s => pts.push(s === r.steps[r.steps.length - 1] ? [(r.end || tgt).lat, (r.end || tgt).lon] : dest(s.lat0, s.lon0, s.hdg, s.bs * (s.t1 - s.t0))));
+      gline(pts);
       c.lineWidth = 7; c.strokeStyle = halo; c.stroke(); c.lineWidth = 3.5; c.strokeStyle = col(L.twaAvg > 0 ? '--port' : '--stbd'); c.stroke();
     });
     // En course : les points où changer de programmation (losanges violets creux), sinon les manœuvres clés.
@@ -3941,7 +4054,7 @@ function drawMap() {
     var ticks = [];
     const every = pv.sc > 60 ? 6 : 12, d0 = atT(r.depT); d0.setMinutes(0, 0, 0); d0.setHours(d0.getHours() - d0.getHours() % every + every);
     for (let tm = (d0 - grid.t0) / 3600e3; tm < r.arrT; tm += every) {
-      const b = boatAt(r, tm); if (!b) continue; const [x, y] = XY(b.lat, b.lon); if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue;
+      const b = boatAt(r, tm); if (!b) continue; const [x, y] = XY(b.lat, b.lon); if (x < -20 || x > W + 20 || y < -20 || y > H + 20) continue; // aussi les points cachés derrière le globe
       c.fillStyle = ink; c.beginPath(); c.arc(x, y, 2.6, 0, 7); c.fill();
       ticks.push([x, y, atT(tm)]);
     }
@@ -3949,8 +4062,8 @@ function drawMap() {
   // Route importée (GPX d'une autre appli) : pointillés turquoise, avec un point par jour à 0 h et la position à l'heure du curseur.
   if (state.ext && state.ext.pts && state.ext.pts.length > 1) {
     const P = state.ext.pts, cyan = '#2EC4D6';
-    c.strokeStyle = cyan; c.lineWidth = 2.2; c.setLineDash([6, 4]); c.beginPath();
-    P.forEach((q, i) => { const [x, y] = XY(q[1], uw(q[2])); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = cyan; c.lineWidth = 2.2; c.setLineDash([6, 4]);
+    gline(P.map(q => [q[1], q[2]])); c.stroke(); c.setLineDash([]);
     c.fillStyle = cyan;
     for (let d = new Date(P[0][0]); d.getTime() <= P[P.length - 1][0]; d = new Date(d.getTime() + 3600e3)) {
       if (d.getHours() !== 0) { d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); if (d.getTime() > P[P.length - 1][0]) break; }
@@ -4006,9 +4119,10 @@ function drawMap() {
   const gt = goalGate(), vg = viaGate();
   const drawGate = (g, name) => {
     const [a, b] = gateEnds(g), [x1, y1] = XY(a.lat, a.lon), [x2, y2] = XY(b.lat, b.lon);
-    c.lineWidth = 6; c.strokeStyle = halo; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
-    c.strokeStyle = col('--accent'); c.lineWidth = 3; c.setLineDash([8, 5]); c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.setLineDash([]);
-    label(name, Math.min(Math.max(Math.min(x1, x2), 0), W - 90) + 6, Math.min(y1, y2) - 8, '600 12px ' + fBody);
+    c.lineWidth = 6; c.strokeStyle = halo; gline([[a.lat, a.lon], [b.lat, b.lon]]); c.stroke();
+    c.strokeStyle = col('--accent'); c.lineWidth = 3; c.setLineDash([8, 5]); gline([[a.lat, a.lon], [b.lat, b.lon]]); c.stroke(); c.setLineDash([]);
+    const gx = x1 === HID[0] ? x2 : x2 === HID[0] ? x1 : Math.min(x1, x2), gy = y1 === HID[1] ? y2 : y2 === HID[1] ? y1 : Math.min(y1, y2);
+    if (gx !== HID[0]) place(name, gx, gy, '600 12px ' + fBody);
   };
   const ring = p => { const [x, y] = XY(p.lat, p.lon); c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 7, 0, 7); c.stroke(); };
   if (vg) { drawGate(vg, 'Porte'); if (showRoute && r.via) ring(r.via); }
@@ -4049,7 +4163,7 @@ function drawMap() {
     for (let i = 0; i < plan.length - 1; i++) if (at >= plan[i][0] && at <= plan[i + 1][0]) { const f = (at - plan[i][0]) / (plan[i + 1][0] - plan[i][0] || 1); g = [plan[i][1] + (plan[i + 1][1] - plan[i][1]) * f, uw(plan[i][2]) + (uw(plan[i + 1][2]) - uw(plan[i][2])) * f]; }
     if (g && pc) {
       const [gx, gy] = XY(g[0], g[1]), gap = hav(START.lat, START.lon, g[0], g[1]);
-      if (Math.hypot(gx - sx, gy - sy) > 8) { c.strokeStyle = planCol; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(gx, gy); c.lineTo(sx, sy); c.stroke(); c.setLineDash([]); }
+      if (Math.hypot(gx - sx, gy - sy) > 8 && gx !== HID[0] && sx !== HID[0]) { c.strokeStyle = planCol; c.lineWidth = 1.5; c.setLineDash([4, 3]); c.beginPath(); c.moveTo(gx, gy); c.lineTo(sx, sy); c.stroke(); c.setLineDash([]); }
       c.fillStyle = col('--surface'); c.strokeStyle = planCol; c.lineWidth = 2.5; c.beginPath(); c.arc(gx, gy, 6, 0, 7); c.fill(); c.stroke();
       const a = Math.abs(pc.lead);
       mapHits.push({ x: gx, y: gy, r: 14, text: 'Position prévue par la route de tes bouées à ' + hourFmt.format(new Date(at)) + ', à ' + Math.round(gap) + ' Mn de ton bateau. ' + (a < 0.5 ? 'Tu es à l\'heure' : 'Tu as ' + fmtDur(a) + (pc.lead > 0 ? ' d\'avance' : ' de retard')) + (pc.off >= 2 ? ', à ' + Math.round(pc.off) + ' Mn ' + (pc.left ? 'à gauche' : 'à droite') + ' de la route prévue.' : ', sur la route prévue.') });
@@ -4068,7 +4182,56 @@ function drawMap() {
     c.lineWidth = 2; c.strokeStyle = ink; c.stroke();
     label(nice + ' Mn', bx + bw / 2, by - 8, '600 11px ' + fBody, ink, 'center');
   }
+  flowSync(W, H, dpr, R, CX, CY);
 }
+/* Vent animé : des particules suivent le vent à l'heure du curseur, sur la face visible du globe. */
+function flowCtx() { return $('#flow').getContext('2d'); }
+function flowActive() { return flowOn && grid && pv && !$('#tab-carte').hidden && !document.hidden; }
+function flowSync(W, H, dpr, R, CX, CY) {
+  const fc = $('#flow');
+  if (fc.width !== Math.round(W * dpr) || fc.height !== Math.round(H * dpr)) { fc.width = Math.round(W * dpr); fc.height = Math.round(H * dpr); fc.style.width = W + 'px'; fc.style.height = H + 'px'; }
+  const c = flowCtx(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, fc.width, fc.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  let ok = 0; if (grid && pv) for (let k = 0; k < 300; k++) { const [la, lo] = LL(Math.random() * W, Math.random() * H); if (!isNaN(la) && inGrid(la, lo) && !isLand(la, lo)) ok++; }
+  flowDisk = { R, CX, CY, W, H, frac: ok / 300 };
+  flowP.forEach(p => { p.age = p.life; });   // la vue a changé : on repart de positions neuves
+  if (flowActive() && !flowRaf) flowRaf = requestAnimationFrame(flowStep);
+}
+function flowSpawn(p) {
+  const D = flowDisk;
+  for (let k = 0; k < 20; k++) {
+    const x = Math.random() * D.W, y = Math.random() * D.H, [la, lo] = LL(x, y);
+    if (isNaN(la) || !inGrid(la, lo) || isLand(la, lo)) continue;
+    p.la = la; p.lo = lo; p.age = 0; p.life = 30 + Math.random() * 70; return p;
+  }
+  p.la = NaN; p.age = 0; p.life = 10; return p;
+}
+function flowStep(ts) {
+  flowRaf = 0;
+  const fc = $('#flow'), c = flowCtx();
+  if (!flowActive() || !flowDisk) { c.clearRect(0, 0, fc.width, fc.height); return; }
+  flowRaf = requestAnimationFrame(flowStep);
+  if (ts - flowLast < 33) return; flowLast = ts;
+  if (mapDragging) { c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, fc.width, fc.height); c.restore(); return; }
+  // Les traînées s'effacent peu à peu.
+  c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'destination-in'; c.fillStyle = 'rgba(0,0,0,0.88)'; c.fillRect(0, 0, fc.width, fc.height); c.restore();
+  const D = flowDisk, N = Math.round(Math.max(40, Math.min(1000, D.W * D.H / 300) * D.frac)), t = curT(), nmPerPx = 60 / pv.sc;
+  while (flowP.length < N) flowP.push(flowSpawn({}));
+  if (flowP.length > N) flowP.length = N;
+  const night = isNight();
+  c.lineWidth = 1.1; c.lineCap = 'round'; c.strokeStyle = night ? 'rgba(235,244,250,0.6)' : 'rgba(20,40,60,0.5)';
+  c.beginPath();
+  for (const p of flowP) {
+    if (p.age++ >= p.life || isNaN(p.la)) { flowSpawn(p); continue; }
+    const w = windGrid(p.la, p.lo, t), a = XY(p.la, p.lo);
+    const q = dest(p.la, p.lo, (w.twd + 180) % 360, w.tws * 0.11 * nmPerPx), b = XY(q[0], q[1]);
+    if (a === HID || b === HID || !inGrid(q[0], q[1]) || isLand(q[0], q[1])) { flowSpawn(p); continue; }
+    c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); p.la = q[0]; p.lo = q[1];
+  }
+  c.stroke();
+}
+document.addEventListener('visibilitychange', () => { if (flowActive() && !flowRaf) flowRaf = requestAnimationFrame(flowStep); });
+$('#zflow').setAttribute('aria-pressed', String(flowOn));
+$('#zflow').addEventListener('click', () => { flowOn = !flowOn; try { localStorage.setItem('routage-flow', flowOn ? '1' : '0'); } catch (e) {} $('#zflow').setAttribute('aria-pressed', String(flowOn)); drawMap(); });
 function showHit(txt) {
   $('#readout').textContent = txt;
   const fi = $('#fullinfo'); fi.textContent = txt; fi.hidden = !document.body.classList.contains('mapfull');
@@ -4105,10 +4268,10 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
       const [a0, b0] = [...ptrs.values()], mx0 = (a0.x + b0.x) / 2, my0 = (a0.y + b0.y) / 2;
       p.x = x; p.y = y;
       const [a, b] = [...ptrs.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.hypot(a.x - b.x, a.y - b.y);
-      panBy(mx - mx0, my - my0); if (pinch > 0 && d > 0) zoomAt(mx, my, d / pinch); pinch = d; sched(); return;
+      mapDragging = true; panBy(mx - mx0, my - my0); if (pinch > 0 && d > 0) zoomAt(mx, my, d / pinch); pinch = d; sched(); return;
     }
     if (!moved && start && Math.hypot(x - start.x, y - start.y) > 7) moved = true;
-    if (moved) { panBy(x - p.x, y - p.y); sched(); }
+    if (moved) { mapDragging = true; panBy(x - p.x, y - p.y); sched(); }
     p.x = x; p.y = y;
   });
   const end = e => {
@@ -4118,10 +4281,10 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
       // Un appui sur une bouée ou une manœuvre affiche son détail ; ailleurs, il lit le vent.
       const hit = mapHits.slice().reverse().find(h => Math.hypot(h.x - p.x, h.y - p.y) <= h.r);
       if (hit) { showHit(hit.text); return; }
-      const [lat, lon] = LL(p.x, p.y); tapped = { lat, lon }; updateReadout(); drawMap();
+      const [lat, lon] = LL(p.x, p.y); if (isNaN(lat)) return; tapped = { lat, lon: normLon(lon) }; updateReadout(); drawMap();
       if (document.body.classList.contains('mapfull')) showHit($('#readout').textContent);
     }
-    if (ptrs.size === 0) { start = null; pinch = 0; }
+    if (ptrs.size === 0) { start = null; pinch = 0; if (mapDragging) { mapDragging = false; sched(); } }
   };
   cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   cv.addEventListener('wheel', e => { if (!pv) return; e.preventDefault(); const [x, y] = rel(e); zoomAt(x, y, e.deltaY < 0 ? 1.25 : 0.8); sched(); }, { passive: false });
@@ -4135,7 +4298,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '101';
+const VERSION = '102';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
