@@ -3575,7 +3575,8 @@ function roundCheck(r, L) {
   if (!gate) return null;
   const G = gateGeom(gate), f = lagFactor(), pc = Math.round((1 - f) * 100);
   let to = L.length - 1;
-  const ok = (ff, from, sh) => gateTime(simOrders(L, r, ff, from, sh, to), G) !== null;
+  // La trace doit franchir la bouée ET rester hors des terres et des zones interdites sur toute la durée des ordres.
+  const ok = (ff, from, sh) => { const tr = simOrders(L, r, ff, from, sh, to); return gateTime(tr, G) !== null && tr.every(q => !isLand(q[1], q[2])); };
   if (ok(1, 0, 0) && ok(f, 0, 0)) return { msg: 'Contournement de ' + gate.name + ' vérifié : même avec un bateau ' + pc + ' % plus lent que prévu, ces ordres font bien le tour de la bouée.' };
   // Ordres concernés : ceux des 6 heures avant le passage prévu, et après.
   let from = L.findIndex((g, i) => i > 0 && g.t0 >= tg - 6); if (from < 1) from = 1;
@@ -4371,7 +4372,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '104';
+const VERSION = '105';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
