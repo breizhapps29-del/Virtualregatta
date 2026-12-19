@@ -3544,10 +3544,10 @@ function lagFactor() {
   if (L && Date.now() - L.at < 36 * 3600e3 && L.f > 0.6 && L.f < 1) f = Math.min(f, L.f - 0.02);
   return Math.max(0.75, f);
 }
-function simOrders(L, r, f, from, shift, to = L.length - 1) {
+function simOrders(L, r, f, from, shift, to = L.length - 1, st = null) {
   const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6;
   const T = L.map((g, i) => i >= from && i <= to && i > 0 ? g.t0 + shift : g.t0), tEnd = Math.min(L[L.length - 1].t1 + (to === L.length - 1 ? shift : 0), grid.nT - 1);
-  let la = r.steps[0].lat0, lo = r.steps[0].lon0, t = r.steps[0].t0, k = 0; const tr = [[t, la, lo]];
+  let la = st ? st.lat : r.steps[0].lat0, lo = st ? st.lon : r.steps[0].lon0, t = st ? st.t : r.steps[0].t0, k = 0; const tr = [[t, la, lo]];
   while (t < tEnd) {
     while (k + 1 < L.length && T[k + 1] <= t + 1e-9) k++;
     const g = L[k], w = windGrid(la, lo, t);
@@ -4371,7 +4371,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '103';
+const VERSION = '104';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4548,7 +4548,18 @@ $('#pjGo').addEventListener('click', () => {
   const msg = $('#pjMsg'), p = parsePos($('#pjPos').value), h = +$('#pjH').value, r = results[selected];
   msg.classList.remove('err');
   if (!p) { msg.classList.add('err'); msg.textContent = 'Je ne comprends pas cette position. Exemple : 06°N 38\'37" - 030°W 41\'00"'; return; }
-  const P = state.progs && state.progs.pts && state.progs.pts.length > 1 ? state.progs.pts : r && r.ok && grid ? routePts(r) : null;
+  // Référence : ce que doivent donner les ordres entrés dans le jeu (marges comprises), rejoués avec le vent actuel.
+  // À défaut, la route prévue.
+  let P = null;
+  if (grid && state.progs && state.progs.orders.length && state.progs.pts && state.progs.pts.length) {
+    const O = state.progs.orders, p0 = state.progs.pts[0];
+    const L = O.map((o, i) => ({ t0: (o.ms - grid.t0) / 3600e3, t1: ((O[i + 1] ? O[i + 1].ms : state.progs.end) - grid.t0) / 3600e3, mode: o.mode, twaAvg: o.side === 'bâbord' ? o.val : -o.val, hdg: o.val }));
+    if (L[L.length - 1].t1 > (p0[0] - grid.t0) / 3600e3) P = simOrders(L, null, 1, 0, 0, L.length - 1, { t: (p0[0] - grid.t0) / 3600e3, lat: p0[1], lon: p0[2] }).map(q => [grid.t0 + q[0] * 3600e3, q[1], q[2]]);
+  }
+  if (!P && r && r.ok && grid) {
+    const L = progList.length > 1 ? progList : null;
+    P = L ? simOrders(L, r, 1, 0, 0).map(q => [grid.t0 + q[0] * 3600e3, q[1], q[2]]) : routePts(r);
+  }
   if (!P) { msg.classList.add('err'); msg.textContent = 'Calcule d\'abord la route.'; return; }
   const now = Date.now(), T = now + h * 3600e3;
   if (T > P[P.length - 1][0]) { msg.classList.add('err'); msg.textContent = 'La route prévue s\'arrête avant ce moment : prends un point plus proche.'; return; }
