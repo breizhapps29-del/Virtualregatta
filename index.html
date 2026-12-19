@@ -684,6 +684,19 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
   </section>
 
   <section class="tab" id="tab-resultats" hidden>
+    <div class="block race">
+      <h2>Bilan de la course en cours</h2>
+      <div class="panel">
+        <div id="bilan"></div>
+        <div id="rankChart"></div>
+        <div class="row">
+          <label class="f" style="flex:1"><span>Mon classement</span><input id="rkNow" type="number" inputmode="numeric" min="1" placeholder="1148"></label>
+          <label class="f" style="flex:1"><span>Participants</span><input id="rkTot" type="number" inputmode="numeric" min="1" placeholder="10326"></label>
+        </div>
+        <div class="actions"><button type="button" id="rkSave">Noter mon classement</button></div>
+        <p class="hint" id="rkMsg">Il est aussi lu sur les captures de la carte (en haut à gauche), avec « Faire le point avec une capture ».</p>
+      </div>
+    </div>
     <div class="block">
       <h2>Mes courses finies</h2>
       <p class="hint">Quand tu refais une course de la liste, ton meilleur temps devient le temps à battre : l'écran Course affiche ton avance ou ton retard d'après l'arrivée prévue.</p>
@@ -2600,6 +2613,11 @@ async function readShot(file, say) {
     const an = parseInt((await readZone(w, file, [0.18, 0.905, 0.04, 0.055], DIG + '°')).replace(/\D/g, ''), 10), sd = await readZone(w, file, [0.178, 0.945, 0.045, 0.045], 'BabTrib.âà');
     if (an >= 0 && an <= 180 && /^(B|T)/i.test(sd)) out.twa = { deg: an, side: /^B/i.test(sd) ? 'bâbord' : 'tribord' };
   }
+  // Classement : « 1 148e » en haut à gauche (carte) ou sous le pseudo (vue 3D).
+  for (const box of isMap ? [[0.165, 0.065, 0.07, 0.055]] : [[0.052, 0.148, 0.066, 0.05]]) {
+    const rt = await readZone(w, file, box, DIG + ' e'), rk = parseInt(rt.replace(/\D/g, ''), 10);
+    if (rk > 0 && rk < 500000 && /e/.test(rt)) { out.rank = rk; break; }
+  }
   if (out.hdg != null && out.twa) out.twd = (out.hdg + (out.twa.side === 'bâbord' ? -1 : 1) * out.twa.deg + 360) % 360;
   out.raw = text;
   return out;
@@ -2623,7 +2641,7 @@ $('#shotFile').addEventListener('change', async ev => {
         const p = polarSpeed(r.twa.deg, r.tws), ok = v => p > 1 && Math.abs(v / p - 1) <= 0.15;
         if (!ok(r.bs)) { const fix = r.bs < 10 ? [10, 20, 30, 40].map(d => r.bs + d).filter(ok).sort((x, y) => Math.abs(x - p) - Math.abs(y - p))[0] : null; r.bs = fix != null ? +fix.toFixed(1) : null; }
       }
-      for (const k of ['pos', 'twa', 'tws', 'bs', 'hdg', 'energy']) if (r[k] != null && got[k] == null) got[k] = r[k];
+      for (const k of ['pos', 'twa', 'tws', 'bs', 'hdg', 'energy', 'rank']) if (r[k] != null && got[k] == null) got[k] = r[k];
       if (r.twa && r.tws != null && r.bs != null && !addSpeed(r.tws, r.twa.deg, r.bs, f.lastModified > Date.now() - 36 * 3600e3 ? f.lastModified : Date.now(), 'capture')) got.spd = (got.spd || 0) + 1;
       if (r.twd != null && r.tws != null && got.twd == null) { got.twd = r.twd; got.wTws = r.tws; }   // direction et force lues sur la même capture
       if (r.pos) at = f.lastModified;
@@ -2643,6 +2661,7 @@ $('#shotFile').addEventListener('change', async ev => {
     if (got.twd != null) { $('#qDir').value = Math.round(got.twd); $('#qSpd').value = got.wTws; done.push('vent du ' + Math.round(got.twd) + '° à ' + String(got.wTws).replace('.', ',') + ' nds'); }
     else if (got.tws != null) { done.push('vent ' + String(got.tws).replace('.', ',') + ' nds' + (got.twa ? ' à ' + got.twa.deg + '° ' + got.twa.side : '')); }
     if (got.bs != null) done.push('vitesse ' + String(got.bs).replace('.', ',') + ' nds');
+    if (got.rank != null) { addRank(got.rank, null, at); done.push(got.rank.toLocaleString('fr-FR') + 'e au classement'); }
     if (!done.length) { msg.classList.add('err'); msg.textContent = 'Rien de lisible sur cette capture. Prends la vue 3D ou la carte en entier, sans recadrer.'; return; }
     if (got.spd) showSpeed();
     const readTxt = 'Lu à ' + hourFmt.format(new Date(at)) + ' : ' + done.join(', ') + '.' + (got.spd ? ' Relevé de vitesse ajouté au calage (' + state.spd.filter(e => !e.out).length + ' en tout, coefficient ' + state.coef.replace('.', ',') + ').' : '');
@@ -4435,7 +4454,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '107';
+const VERSION = '108';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4443,7 +4462,7 @@ function showTab(name, push) {
   document.querySelectorAll('.tabs button').forEach(b => { if (b.dataset.tab === name) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (push !== false && location.hash !== '#' + name) { try { history.replaceState(null, '', '#' + name); } catch (e) {} }
   if (name === 'carte') drawMap();
-  if (name === 'resultats') renderResTab();
+  if (name === 'resultats') { renderResTab(); renderBilan(); }
   $('#fab').hidden = name !== 'course' || !racing(); document.body.classList.toggle('oncourse', !$('#fab').hidden);
   window.scrollTo(0, 0);
 }
@@ -4756,6 +4775,56 @@ async function testRestart() {
 $('#btnRestart').addEventListener('click', testRestart);
 /* ---------- Journal de course ---------- */
 // Garde la position saisie ; une nouvelle saisie moins de 20 minutes après la précédente la remplace.
+/* ---------- Classement et bilan de la course en cours ---------- */
+function addRank(rank, total, at = Date.now()) {
+  const L = state.ranks || (state.ranks = []), last = L[L.length - 1];
+  if (!total && last && last.total) total = last.total;
+  const e = { at, rank, total: total || null };
+  if (last && Math.abs(at - last.at) < 30 * 60e3) L[L.length - 1] = e; else L.push(e);
+  L.sort((a, b) => a.at - b.at); if (L.length > 400) L.splice(0, L.length - 400);
+  saveState(); renderBilan();
+}
+$('#rkSave').addEventListener('click', () => {
+  const rk = parseInt($('#rkNow').value, 10), tot = parseInt($('#rkTot').value, 10), msg = $('#rkMsg');
+  if (!(rk > 0)) { msg.textContent = 'Indique ton classement (le nombre affiché dans le jeu).'; return; }
+  if (tot > 0 && rk > tot) { msg.textContent = 'Le classement dépasse le nombre de participants.'; return; }
+  addRank(rk, tot > 0 ? tot : null); $('#rkNow').value = ''; msg.textContent = 'Noté : ' + rk.toLocaleString('fr-FR') + 'e à ' + hourFmt.format(new Date()) + '.';
+});
+function renderBilan() {
+  const box = $('#bilan'), ch = $('#rankChart'); if (!box) return;
+  box.textContent = ''; ch.textContent = '';
+  const t0 = raceMs(), now = Date.now(), R = (state.ranks || []).filter(x => t0 === null || x.at > t0);
+  const L = (state.log || []).filter(x => t0 === null || x.at > t0);
+  let dist = 0; for (let i = 1; i < L.length; i++) dist += hav(L[i - 1].lat, L[i - 1].lon, L[i].lat, L[i].lon);
+  const el = t0 !== null ? (now - t0) / 3600e3 : null, facts = [];
+  if (el !== null && el > 0) facts.push(['En course depuis', fmtJHM(el)]);
+  if (L.length > 1) { const h = (L[L.length - 1].at - L[0].at) / 3600e3; facts.push(['Distance relevée', Math.round(dist).toLocaleString('fr-FR') + ' Mn' + (h > 1 ? ', ' + (dist / h).toFixed(1).replace('.', ',') + ' nds de moyenne' : '')]); }
+  const r = results[selected]; if (r && r.ok && grid && racing()) facts.push(['Arrivée prévue', clockFmt.format(atT(r.arrT))]);
+  if (R.length) {
+    const first = R[0], last = R[R.length - 1], best = R.reduce((a, b) => b.rank < a.rank ? b : a);
+    const pc = x => x.total ? ' (' + Math.max(1, Math.round(100 * x.rank / x.total)) + ' % de tête)' : '';
+    facts.push(['Classement', last.rank.toLocaleString('fr-FR') + 'e' + (last.total ? ' sur ' + last.total.toLocaleString('fr-FR') : '') + pc(last)]);
+    if (R.length > 1) { const g = first.rank - last.rank; facts.push(['Depuis le premier relevé', (g > 0 ? g.toLocaleString('fr-FR') + ' places gagnées' : g < 0 ? (-g).toLocaleString('fr-FR') + ' places perdues' : 'même place') + ' (' + first.rank.toLocaleString('fr-FR') + 'e le ' + dayFmt.format(new Date(first.at)).replace(/\.$/, '') + ')']); facts.push(['Meilleur classement', best.rank.toLocaleString('fr-FR') + 'e, ' + clockFmt.format(new Date(best.at))]); }
+  }
+  if (!facts.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Note ton classement ci-dessous ou fais le point avec une capture : le bilan se remplira au fil de la course.'; box.append(p); return; }
+  const dl = document.createElement('dl'); dl.className = 'facts';
+  facts.forEach(([k, v]) => { const a = document.createElement('dt'); a.textContent = k; const b = document.createElement('dd'); b.textContent = v; dl.append(a, b); });
+  box.append(dl);
+  if (R.length < 2) return;
+  // Courbe du classement : la meilleure place en haut.
+  const W = 340, H = 150, l = 44, rr = 10, tp = 12, bt = 26, xa = R[0].at, xb = Math.max(R[R.length - 1].at, xa + 3600e3);
+  const lo = Math.min(...R.map(x => x.rank)), hi = Math.max(...R.map(x => x.rank)), pad = Math.max(1, (hi - lo) * 0.1), y0 = Math.max(1, lo - pad), y1 = hi + pad;
+  const X = t => l + (t - xa) / (xb - xa) * (W - l - rr), Y = v => tp + (v - y0) / (y1 - y0) * (H - tp - bt);
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('class', 'logsvg'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Évolution du classement');
+  const e = (nm, a, txt) => { const x = document.createElementNS(ns, nm); for (const k in a) x.setAttribute(k, a[k]); if (txt != null) x.textContent = txt; svg.append(x); return x; };
+  const nice = v => { const m = Math.pow(10, Math.floor(Math.log10(v))); return [1, 2, 5, 10].map(k => k * m).find(k => v / k <= 4); }, st = nice(Math.max(y1 - y0, 4));
+  for (let v = Math.ceil(y0 / st) * st; v <= y1; v += st) { e('line', { x1: l, x2: W - rr, y1: Y(v), y2: Y(v), class: 'g' }); e('text', { x: l - 4, y: Y(v) + 3.5, 'text-anchor': 'end' }, v.toLocaleString('fr-FR')); }
+  const days = (xb - xa) / 864e5, stepD = days > 6 ? 2 : 1, d0 = new Date(xa); d0.setHours(24, 0, 0, 0);
+  for (let t = +d0; t <= xb; t += stepD * 864e5) { e('line', { x1: X(t), x2: X(t), y1: tp, y2: H - bt, class: 'g' }); e('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' })); }
+  e('path', { d: R.map((x, i) => (i ? 'L' : 'M') + X(x.at).toFixed(1) + ' ' + Y(x.rank).toFixed(1)).join(' '), class: 'rec' });
+  R.forEach(x => e('circle', { cx: X(x.at), cy: Y(x.rank), r: 2.5, class: 'rec' }));
+  ch.append(svg);
+}
 function logPos() {
   if (!racing() || START === OUESSANT || isNaN(START.lat) || isNaN(START.lon)) return;
   const L = state.log || (state.log = []), at = state.posAt || Date.now(), e = num(state.energy);
@@ -4763,7 +4832,7 @@ function logPos() {
   const last = L[L.length - 1];
   if (last && Math.abs(at - last.at) < 20 * 60e3) L[L.length - 1] = entry; else L.push(entry);
   L.sort((a, b) => a.at - b.at); if (L.length > 600) L.splice(0, L.length - 600);
-  saveState(); renderLog();
+  saveState(); renderLog(); renderBilan();
 }
 function renderLog() {
   const box = $('#logChart'), list = $('#logList'); if (!box) return;
@@ -5163,7 +5232,7 @@ $('#about').textContent = 'Version ' + VERSION + '. Vent : modèle GFS de la NOA
 $('#course').addEventListener('change', e => { try { localStorage.setItem('routage-course', e.target.value); } catch (er) {} location.reload(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 try { renderProgsSaved(); renderExt(); } catch (e) {}
-applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
+applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); renderBilan(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
 </script>
