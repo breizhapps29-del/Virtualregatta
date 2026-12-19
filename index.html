@@ -469,6 +469,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
         <button id="tnow" class="txt" type="button" aria-label="Revenir à maintenant">Mnt</button>
         <button id="tfull" class="txt" type="button" aria-label="Carte en plein écran">Plein</button>
         <button id="zflow" class="txt" type="button" aria-pressed="true" aria-label="Vent animé">Flux</button>
+        <button id="zpres" class="txt" type="button" aria-pressed="false" aria-label="Isobares (pression)">Isob.</button>
       </div>
       <div class="fullinfo" id="fullinfo" hidden></div>
     </div>
@@ -488,6 +489,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <span><i class="sw dash" style="--c:var(--muted)"></i>trace parcourue (journal)</span>
       <span><i class="sw" style="background:#3E9AD0"></i>route prévue de tes bouées posées, le rond creux est où tu devrais être</span>
       <span><i class="fl" style="background:#7A3FC4"></i>losanges violets : changements de programmation (creux à entrer, pleins enregistrés)</span>
+      <span><i class="sw" style="background:var(--muted)"></i>isobares (bouton Isob.) tous les 4 hPa : A anticyclone, D dépression</span>
       <span><i class="sw dash" style="--c:#FFD166"></i>pointillés jaunes, zone assombrie : vent faible, moins de 7 nds (à éviter)</span>
       <span><i class="sw dash" style="--c:#2EC4D6"></i>route importée (eSail4VR ou autre, fichier GPX) et son bateau à l'heure du curseur</span>
     </div>
@@ -3927,6 +3929,28 @@ const fmtLat = la => Math.abs(Math.round(la)) + '°' + (la > 0.01 ? 'N' : la < -
 const fmtLon = lo => { const x = Math.round(normLon(lo)); return Math.abs(x) + '°' + (x > 0 && x < 180 ? 'E' : x < 0 ? 'O' : ''); };
 let fieldCv = null, mapHits = [];
 const LIGHT = 7;   // nœuds : en dessous, zone de vent faible à éviter
+/* Isobares : pression au niveau de la mer de la même prévision GFS (fichier p1 du dépôt), toutes les 3 h, à 1°. */
+let PRES = null, presBusy = false, presOn = (() => { try { return localStorage.getItem('routage-pres') === '1'; } catch (e) { return false; } })();
+async function presLoad() {
+  if (presBusy || !grid || (PRES && PRES.t0 === grid.t0)) return; presBusy = true;
+  try {
+    const M0 = await gfsManifest(), R = M0 ? [M0, ...(M0.runs || [])].find(x => x && x.t0 === grid.t0 && x.pres) : null;
+    if (!R) { PRES = { t0: grid.t0, none: true }; return; }
+    const P = R.pres, a = await gfsBin(P.file);
+    PRES = { t0: grid.t0, lat0: P.lat0, lon0: P.lon0, nLat: P.nLat, nLon: P.nLon, hours: P.hours, sc: P.scale || 0.1, a, plane: P.nLat * P.nLon }; sched();
+  } catch (e) { PRES = { t0: grid.t0, none: true }; } finally { presBusy = false; }
+}
+// Pression (hPa) sur la grille du fichier, à l'heure tH (heures depuis la prévision) : Float32Array [lat][lon], ou null.
+let presCache = null;
+function presField(tH) {
+  if (!PRES || PRES.none) return null;
+  const H = PRES.hours; if (tH < 0 || tH > H[H.length - 1]) return null;
+  const key = Math.round(tH * 4) / 4; if (presCache && presCache.k === key && presCache.t0 === PRES.t0) return presCache.f;
+  let k = 0; while (k + 1 < H.length && H[k + 1] <= key) k++;
+  const k2 = Math.min(k + 1, H.length - 1), w = H[k2] > H[k] ? (key - H[k]) / (H[k2] - H[k]) : 0, f = new Float32Array(PRES.plane), A = PRES.a, o1 = k * PRES.plane, o2 = k2 * PRES.plane;
+  for (let i = 0; i < PRES.plane; i++) f[i] = ((1 - w) * A[o1 + i] + w * A[o2 + i]) * PRES.sc;
+  presCache = { k: key, t0: PRES.t0, f }; return f;
+}
 let flowOn = (() => { try { return localStorage.getItem('routage-flow') !== '0'; } catch (e) { return true; } })(), flowP = [], flowRaf = 0, flowLast = 0, flowDisk = null;
 // Terres du monde (Natural Earth, via world-atlas) : 1:50 000 000 partout, 1:10 000 000 quand on zoome près des côtes.
 let LAND_GEO = null, LAND_HI = null, landHiBusy = false;
@@ -4091,6 +4115,54 @@ function drawMap() {
     c.strokeStyle = bad; c.lineWidth = 2; c.setLineDash([7, 4]); gline(line); c.stroke(); c.setLineDash([]);
     const mid = XY(iceLat(pv.cLon), pv.cLon); if (mid[1] > 20 && mid[1] < H - 10) place('Limite des glaces', mid[0], mid[1] + 8, '600 11px ' + fBody, bad);
   }
+  // 4 bis. Isobares tous les 4 hPa, anticyclones (A) et dépressions (D)
+  const presMarks = [];
+  if (presOn && grid && PATH) {
+    presLoad();
+    const F = PRES && !PRES.none ? presField(t + (grid.t0 - PRES.t0) / 3600e3) : null;
+    if (F) {
+      const nLo = PRES.nLon, nLa = PRES.nLat, la0 = PRES.lat0, lo0 = PRES.lon0, V = (r, q) => F[r * nLo + q];
+      const r0 = Math.max(0, Math.floor(laB - la0) - 1), r1 = Math.min(nLa - 1, Math.ceil(laT - la0) + 1);
+      let q0 = 0, q1 = nLo - 1;
+      if (!whole) { const a = normLon(loL), b = normLon(loR); if (a <= b) { q0 = Math.max(0, Math.floor(a - lo0) - 1); q1 = Math.min(nLo - 1, Math.ceil(b - lo0) + 1); } }
+      const segs = new Map(), STEP = 4;
+      for (let r = r0; r < r1; r++) for (let q = q0; q < q1; q++) {
+        const a = V(r, q), b = V(r, q + 1), cc = V(r + 1, q + 1), d = V(r + 1, q);
+        const mn = Math.min(a, b, cc, d), mx = Math.max(a, b, cc, d);
+        for (let lv = Math.ceil(mn / STEP) * STEP; lv <= mx; lv += STEP) {
+          const pts = [], ed = (v1, v2, p1, p2) => { if ((v1 < lv) !== (v2 < lv)) { const f = (lv - v1) / (v2 - v1); pts.push([lo0 + p1[1] + (p2[1] - p1[1]) * f, la0 + p1[0] + (p2[0] - p1[0]) * f]); } };
+          ed(a, b, [r, q], [r, q + 1]); ed(b, cc, [r, q + 1], [r + 1, q + 1]); ed(cc, d, [r + 1, q + 1], [r + 1, q]); ed(d, a, [r + 1, q], [r, q]);
+          if (pts.length >= 2) { if (!segs.has(lv)) segs.set(lv, []); const L = segs.get(lv); for (let k = 0; k + 1 < pts.length; k += 2) L.push([pts[k], pts[k + 1]]); }
+        }
+      }
+      const pcol = theme === 'night' ? 'rgba(225,235,245,0.55)' : 'rgba(14,34,51,0.5)';
+      c.strokeStyle = pcol; c.setLineDash([]);
+      segs.forEach((L, lv) => {
+        c.lineWidth = lv % 20 === 0 ? 1.6 : 0.9; c.beginPath(); PATH({ type: 'MultiLineString', coordinates: L }); c.stroke();
+        // Une étiquette par isobare, sur le segment visible le plus proche du centre de l'écran.
+        let best = null, bd = Infinity;
+        for (const sg of L) { const p = XY(sg[0][1], sg[0][0]); if (p === HID || p[0] < 30 || p[0] > W - 70 || p[1] < 20 || p[1] > H - 30) continue; const d = Math.hypot(p[0] - W / 2, p[1] - H / 2); if (d < bd) { bd = d; best = p; } }
+        if (best) presMarks.push([String(lv), best[0], best[1], '600 10px ' + fBody, pcol]);
+      });
+      // Centres de haute et basse pression : extrêmes sur 6° autour.
+      const R6 = 6, cands = [];
+      for (let r = Math.max(r0, R6); r < Math.min(r1, nLa - R6); r++) for (let q = Math.max(q0, R6); q < Math.min(q1, nLo - R6); q++) {
+        const v = V(r, q); let isMax = true, isMin = true;
+        for (let dr = -R6; dr <= R6 && (isMax || isMin); dr++) for (let dq = -R6; dq <= R6; dq++) { if (!dr && !dq) continue; const u = V(r + dr, q + dq); if (u > v) isMax = false; if (u < v) isMin = false; }
+        if ((isMax && v > 1013) || (isMin && v < 1010)) cands.push({ r, q, v, hi: isMax });
+      }
+      // Un seul centre par zone de 10° (le plus marqué), et seulement s'il se détache de 2 hPa de son entourage.
+      cands.sort((x, y) => x.hi === y.hi ? (x.hi ? y.v - x.v : x.v - y.v) : 0);
+      const kept = [];
+      for (const k of cands) {
+        let ring = 0, n = 0; for (let a = 0; a < 16; a++) { const rr = Math.round(k.r + R6 * Math.sin(a * Math.PI / 8)), qq = Math.round(k.q + R6 * Math.cos(a * Math.PI / 8)); if (rr >= 0 && rr < nLa && qq >= 0 && qq < nLo) { ring += V(rr, qq); n++; } }
+        if (!n || Math.abs(k.v - ring / n) < 2) continue;
+        if (kept.some(o => o.hi === k.hi && Math.hypot(o.r - k.r, o.q - k.q) < 10)) continue;
+        kept.push(k); const p = XY(la0 + k.r, lo0 + k.q); if (p !== HID) presMarks.push([k.hi ? 'A' : 'D', p[0], p[1], '700 18px ' + fBody, k.hi ? '#4AA3DF' : '#E0453A', Math.round(k.v)]);
+      }
+    }
+  }
+
   // 5. Flèches du vent, une seule couleur : la force se lit sur le fond (remplacées par le vent animé quand il est allumé)
   if (grid && !flowOn) {
     const STEP = 34; c.strokeStyle = c.fillStyle = theme === 'night' ? 'rgba(228,236,241,0.78)' : 'rgba(14,34,51,0.62)'; c.lineWidth = 1.4; c.lineCap = 'round';
@@ -4135,6 +4207,7 @@ function drawMap() {
     const p = edgeOf(k => [pv.cLat - k * 0.5, lo], 340); if (p && p[0] > (p[1] > H - 50 ? 150 : 40) && p[0] < W - 56) label(fmtLon(lo), p[0] + 4, Math.min(H - 6, p[1] - 4), '500 11px ' + fBody, col('--muted'));
   }
 
+  presMarks.forEach(m => { label(m[0], m[1], m[2] + (m[5] ? 6 : 3), m[3], m[4], 'center'); if (m[5]) label(String(m[5]), m[1], m[2] + 19, '600 10px ' + fBody, m[4], 'center'); });
   const tgt = target(), r = results[selected], showRoute = r && r.ok && !$('#results').hidden;
   const [sx, sy] = XY(START.lat, START.lon); reserve(sx, sy, 12);
   const startLabel = () => place(START === OUESSANT ? COURSE.startName : 'Bateau', sx + 4, sy, '700 12px ' + fBody);
@@ -4386,6 +4459,8 @@ function flowStep(ts) {
   c.stroke();
 }
 document.addEventListener('visibilitychange', () => { if (flowActive() && !flowRaf) flowRaf = requestAnimationFrame(flowStep); });
+$('#zpres').setAttribute('aria-pressed', String(presOn));
+$('#zpres').addEventListener('click', () => { presOn = !presOn; try { localStorage.setItem('routage-pres', presOn ? '1' : '0'); } catch (e) {} $('#zpres').setAttribute('aria-pressed', String(presOn)); drawMap(); });
 $('#zflow').setAttribute('aria-pressed', String(flowOn));
 $('#zflow').addEventListener('click', () => { flowOn = !flowOn; try { localStorage.setItem('routage-flow', flowOn ? '1' : '0'); } catch (e) {} $('#zflow').setAttribute('aria-pressed', String(flowOn)); drawMap(); });
 function showHit(txt) {
@@ -4454,7 +4529,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '108';
+const VERSION = '109';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
