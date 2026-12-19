@@ -415,6 +415,7 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <div class="best" id="best"></div>
       <div class="best" id="cmp" hidden></div>
       <div class="best" id="ecCard" hidden></div>
+      <button type="button" id="btnRun2">Comparer avec l'autre prévision GFS</button>
       <button type="button" id="btnEc">Comparer avec le modèle européen</button>
       <div class="two">
         <button type="button" data-tab="route">Voir les bouées</button>
@@ -482,8 +483,8 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
       <span><i class="fl" style="background:var(--accent)"></i>bouées à poser</span>
       <span><i class="sw dash" style="--c:var(--muted)"></i>calcul précédent</span>
       <span><i class="sw dash" style="--c:var(--bad)"></i>limite des glaces (si tu en saisis une)</span>
-      <span><i class="sw dash" style="--c:#9b6ae0"></i>route du modèle européen</span>
-      <span><i class="sw hatch"></i>zone hachurée : GFS et modèle européen en désaccord (après la comparaison)</span>
+      <span><i class="sw dash" style="--c:#9b6ae0"></i>route avec l'autre prévision (GFS suivante ou précédente, ou modèle européen)</span>
+      <span><i class="sw hatch"></i>zone hachurée : les deux prévisions comparées ne sont pas d'accord</span>
       <span><i class="sw dash" style="--c:var(--muted)"></i>trace parcourue (journal)</span>
       <span><i class="sw" style="background:#3E9AD0"></i>route prévue de tes bouées posées, le rond creux est où tu devrais être</span>
       <span><i class="fl" style="background:#7A3FC4"></i>losanges violets : changements de programmation (creux à entrer, pleins enregistrés)</span>
@@ -2119,14 +2120,21 @@ function gfsGrid(box, t0, nT, val) {
   }
   return Object.assign({}, box, { t0, nT, U, V });
 }
-async function fetchWindGfs(tgt, start, goals, onProgress) {
+async function fetchWindGfs(tgt, start, goals, onProgress, other = false) {
   const M0 = await gfsManifest(); if (!M0) return null;
-  // Le jeu garde une prévision 6 h après son heure de départ : on prend la même que lui si elle est encore publiée.
-  const M = { ...M0, ...((M0.runs || []).find(x => x.t0 === gameRun()) || {}) };
-  // Le dépôt n'a pas encore la prévision du jeu (GitHub lance parfois le découpage avec des heures de retard) : on prend le service habituel.
-  if (M0.t0 < gameRun()) return null;
-  // Prévision trop ancienne (le découpage n'a pas tourné depuis 18 h) : on passe par le service habituel.
-  if (Date.now() - M.t0 > 18 * 3600e3) return null;
+  let M;
+  if (other) {
+    // Comparaison : l'autre prévision publiée (la suivante si le jeu n'est pas encore passé dessus, sinon la précédente).
+    const base = grid ? grid.t0 : gameRun(), R = (M0.runs || []).filter(x => x.t0 !== base && x.coarse).sort((a, b) => b.t0 - a.t0)[0];
+    if (!R) return null; M = { ...M0, ...R };
+  } else {
+    // Le jeu garde une prévision 6 h après son heure de départ : on prend la même que lui si elle est encore publiée.
+    M = { ...M0, ...((M0.runs || []).find(x => x.t0 === gameRun()) || {}) };
+    // Le dépôt n'a pas encore la prévision du jeu (GitHub lance parfois le découpage avec des heures de retard) : on prend le service habituel.
+    if (M0.t0 < gameRun()) return null;
+    // Prévision trop ancienne (le découpage n'a pas tourné depuis 18 h) : on passe par le service habituel.
+    if (Date.now() - M.t0 > 18 * 3600e3) return null;
+  }
   const C = M.coarse, F = M.fine, sc = M.scale;
   const inArea = (la, lo) => la >= C.lat0 && la <= C.lat0 + C.nLat - 1 && lo >= C.lon0 && lo <= C.lon0 + C.nLon - 1;
   // Grille large à 1° sur tout le trajet (bornes de la grille habituelle).
@@ -2705,6 +2713,9 @@ const dropRoute = () => { idbSet('route', null); ecRoute = null; };
 /* ---------- Deuxième avis : modèle européen ECMWF ---------- */
 // Le jeu utilise le GFS ; le modèle européen sert seulement à juger si la prévision est fiable.
 let ecRoute = null, ecWind = null;
+// Libellés de la comparaison : modèle européen, ou autre prévision GFS (la suivante ou la précédente).
+const EC_LBL = { with: 'Avec le modèle européen', other: 'le modèle européen', ref: 'le GFS', both: 'les deux modèles' };
+let ecL = EC_LBL;
 const API_EC = 'https://api.open-meteo.com/v1/ecmwf';
 // Désaccord entre les deux modèles en un point : écart des vecteurs vent, en nœuds, et seuil au-delà duquel la prévision est douteuse.
 function modelGap(es, la, lo, t) {
@@ -2728,7 +2739,7 @@ async function compareEc() {
     const opt = { api: API_EC, model: null, maxDays: 10, settled: false }, plan = [{ box, days: 10 }].concat(b1 ? [{ box: b1, days: 5 }] : []);
     const total = plan.reduce((s, p) => s + boxCount(p.box), 0); let done = 0; const gs = [];
     for (const p of plan) { const pts = boxPoints(p.box); gs.push(buildGrid(p.box, await fetchPoints(pts, p.days, opt, (a, sec) => { card.textContent = sec ? 'Pause de ' + sec + ' s (limite du service météo)…' : 'Téléchargement du modèle européen… ' + (done + a) + ' / ' + total + ' points'; }))); done += pts.length; }
-    ecWind = { g: gs[0], nests: gs.slice(1) };
+    ecWind = { g: gs[0], nests: gs.slice(1) }; ecL = EC_LBL;
     card.textContent = 'Calcul de la route avec le modèle européen…'; await new Promise(res => setTimeout(res, 20));
     ecRoute = computeRoute(cfg, ecSampler(ecWind), r.depT);
     renderEc(); drawMap();
@@ -2740,8 +2751,8 @@ function renderEc() {
   if (!ecRoute || !r || !r.ok) { card.hidden = true; return; }
   card.hidden = false;
   const mk = (cls, txt) => { const d = document.createElement('div'); d.className = cls; d.textContent = txt; return d; };
-  card.append(mk('k0', 'Avec le modèle européen'));
-  if (!ecRoute.ok) { card.append(mk('sub', 'Aucune route trouvée avec ce modèle.')); return; }
+  card.append(mk('k0', ecL.with));
+  if (!ecRoute.ok) { card.append(mk('sub', 'Aucune route trouvée avec cette prévision.')); return; }
   // Écart entre les deux routes, heure par heure, sur les 24 et 72 premières heures.
   let d24 = 0, d72 = 0, split = null;
   for (let h = 1; h <= 72; h++) {
@@ -2753,14 +2764,14 @@ function renderEc() {
   let doubt = null; if (ecWind) { const es = ecSampler(ecWind); for (let h = 0; h <= 120; h += 1) { const a = boatAt(r, r.depT + h); if (!a) break; if (inBox(ecWind.g, a.lat, a.lon) && modelGap(es, a.lat, a.lon, r.depT + h).bad) { doubt = r.depT + h; break; } } }
   const gap = ecRoute.arrT - r.arrT, sure = d24 < 30 && Math.abs(gap) < 6;
   card.append(mk('keep' + (sure ? '' : ' change'), sure ? 'Prévision fiable' : 'Prévision incertaine'));
-  card.append(mk('sub', 'Arrivée ' + clockFmt.format(atT(ecRoute.arrT)) + ', ' + (Math.abs(gap) < 0.5 ? 'à la même heure' : fmtDur(Math.abs(gap)) + (gap > 0 ? ' plus tard' : ' plus tôt')) + ' qu\'avec le GFS. ' +
+  card.append(mk('sub', 'Arrivée ' + clockFmt.format(atT(ecRoute.arrT)) + ', ' + (Math.abs(gap) < 0.5 ? 'à la même heure' : fmtDur(Math.abs(gap)) + (gap > 0 ? ' plus tard' : ' plus tôt')) + ' qu\'avec ' + ecL.ref + '. ' +
     (split === null ? 'Les deux routes restent à moins de 30 Mn l\'une de l\'autre pendant 3 jours.' : 'Les deux routes s\'écartent de plus de 30 Mn à partir du ' + clockFmt.format(atT(split)) + ' (jusqu\'à ' + Math.round(d72) + ' Mn).') +
-    (sure ? ' Tes bouées des prochaines 24 heures sont solides.' : ' Pose surtout les bouées des premières heures, et vérifie avec le Routage Express du jeu, qui utilise le GFS.')));
-  card.append(mk('sub', doubt === null ? 'Sur 5 jours, ta route ne traverse aucune zone où les deux modèles divergent nettement.' :
-    'Ta route entre dans une zone où les deux modèles divergent (hachurée sur la carte) le ' + clockFmt.format(atT(doubt)) + '. Au-delà, ne pose pas de bouées trop loin : refais un calcul à chaque nouvelle prévision.'));
+    (sure ? ' Tes bouées des prochaines 24 heures sont solides.' : ' Pose surtout les bouées des premières heures, et refais un calcul à la prochaine prévision.')));
+  card.append(mk('sub', doubt === null ? 'Sur 5 jours, ta route ne traverse aucune zone où ' + ecL.both + ' divergent nettement.' :
+    'Ta route entre dans une zone où ' + ecL.both + ' divergent (hachurée sur la carte) le ' + clockFmt.format(atT(doubt)) + '. Au-delà, ne pose pas de bouées trop loin : refais un calcul à chaque nouvelle prévision.'));
   // Route sûre : chaque jeu de bouées est essayé avec les deux modèles, on garde celui qui perd le moins si la prévision se trompe.
   if (r.robust) card.append(mk('sub', 'Tu suis la route sûre : ' + r.robust.txt), (() => { const x = document.createElement('button'); x.type = 'button'; x.textContent = 'Revenir à la route la plus rapide'; x.addEventListener('click', () => { results = [r.robust.fast]; selected = 0; ecRoute = ecRoute; renderResults(); renderEc(); drawMap(); }); return x; })());
-  else { const x = document.createElement('button'); x.type = 'button'; x.id = 'btnRobust'; x.textContent = 'Chercher une route sûre'; x.addEventListener('click', robustCheck); card.append(x, mk('sub', 'Essaie tes bouées et celles du modèle européen avec les deux prévisions, pour voir laquelle résiste le mieux si la prévision se trompe. Utile avant une nuit ou une journée sans jouer.')); }
+  else { const x = document.createElement('button'); x.type = 'button'; x.id = 'btnRobust'; x.textContent = 'Chercher une route sûre'; x.addEventListener('click', robustCheck); card.append(x, mk('sub', 'Essaie ta route et celle de ' + ecL.other + ' avec les deux prévisions, pour voir laquelle résiste le mieux si la prévision se trompe. Utile avant une nuit ou une journée sans jouer.')); }
   const rb = $('#robustOut'); if (rb) card.append(rb);
 }
 async function robustCheck() {
@@ -2771,21 +2782,21 @@ async function robustCheck() {
   const step = async m => { out.textContent = m; await new Promise(res => setTimeout(res, 20)); };
   try {
     const es = ecSampler(ecWind), Fg = computeFlags(r, FP.N, FP.H).flags, Fe = computeFlags(ecRoute, FP.N, FP.H).flags;
-    await step('Route rapide avec le modèle européen… (1/3)'); const B = followBuoys(cfg, es, r.depT, Fg);
-    await step('Route européenne avec le GFS… (2/3)'); const C = followBuoys(cfg, windGrid, r.depT, Fe);
-    await step('Route européenne avec le modèle européen… (3/3)'); const D = followBuoys(cfg, es, r.depT, Fe);
+    await step('Route rapide avec ' + ecL.other + '… (1/3)'); const B = followBuoys(cfg, es, r.depT, Fg);
+    await step('Autre route avec ' + ecL.ref + '… (2/3)'); const C = followBuoys(cfg, windGrid, r.depT, Fe);
+    await step('Autre route avec ' + ecL.other + '… (3/3)'); const D = followBuoys(cfg, es, r.depT, Fe);
     if (!B.ok || !C.ok || !D.ok) { out.textContent = 'Comparaison impossible : une des routes n\'arrive pas avec l\'autre prévision.'; return; }
     const A = r.arrT, bestG = Math.min(A, C.arrT), bestE = Math.min(B.arrT, D.arrT);
     const regG = Math.max(A - bestG, B.arrT - bestE), regE = Math.max(C.arrT - bestG, D.arrT - bestE);
     const cost = C.arrT - A, save = B.arrT - D.arrT;
     if (regE + 0.25 >= regG || cost <= 0 && save <= 0) {
-      out.textContent = 'Ta route est déjà la plus sûre : si le modèle européen a raison, elle arrive ' + (B.arrT - A >= 0.1 ? fmtDur(B.arrT - A) + ' plus tard' : 'à la même heure') + ', et l\'autre option ne ferait pas mieux. Garde-la.';
+      out.textContent = 'Ta route est déjà la plus sûre : si ' + ecL.other + ' a raison, elle arrive ' + (B.arrT - A >= 0.1 ? fmtDur(B.arrT - A) + ' plus tard' : 'à la même heure') + ', et l\'autre option ne ferait pas mieux. Garde-la.';
       return;
     }
-    out.textContent = 'Route sûre trouvée : ' + (cost > 0.05 ? fmtDur(cost) + ' plus lente si le GFS a raison' : 'aussi rapide avec le GFS') + ', mais ' + fmtDur(save) + ' de gagné si le modèle européen a raison. ';
+    out.textContent = 'Route sûre trouvée : ' + (cost > 0.05 ? fmtDur(cost) + ' plus lente si ' + ecL.ref + ' a raison' : 'aussi rapide avec ' + ecL.ref) + ', mais ' + fmtDur(save) + ' de gagné si ' + ecL.other + ' a raison. ';
     const go = document.createElement('button'); go.type = 'button'; go.textContent = 'Prendre la route sûre';
     go.addEventListener('click', () => {
-      C.robust = { fast: r, txt: (cost > 0.05 ? fmtDur(cost) + ' plus lente si le GFS a raison' : 'aussi rapide avec le GFS') + ', ' + fmtDur(save) + ' de gagné si le modèle européen a raison.' };
+      C.robust = { fast: r, txt: (cost > 0.05 ? fmtDur(cost) + ' plus lente si ' + ecL.ref + ' a raison' : 'aussi rapide avec ' + ecL.ref) + ', ' + fmtDur(save) + ' de gagné si ' + ecL.other + ' a raison.' };
       results = [C]; selected = 0; renderResults(); renderEc(); drawMap(); showTab('route');
     });
     out.append(go);
@@ -2793,6 +2804,26 @@ async function robustCheck() {
   finally { btn.disabled = false; }
 }
 $('#btnEc').addEventListener('click', compareEc);
+// Comparaison avec l'autre prévision GFS publiée : sans quota, même source que le jeu.
+async function compareRun() {
+  const r = results[selected], card = $('#ecCard'), btn = $('#btnRun2');
+  if (!r || !r.ok || !grid) return;
+  const cfg = makeCfg(); if (!cfg) return;
+  btn.disabled = true; card.hidden = false; card.textContent = 'Téléchargement de l\'autre prévision…';
+  try {
+    const d = await fetchWindGfs(target(), START, null, () => {}, true);
+    if (!d) { card.textContent = 'Pas d\'autre prévision disponible pour l\'instant (il en faut deux publiées, toutes les 6 h).'; return; }
+    const newer = d.run > grid.t0, h = new Date(d.run).getUTCHours(), use = new Date(d.run + 6 * 3600e3);
+    ecWind = { g: d.g, nests: d.nests };
+    ecL = newer ? { with: 'Avec la prévision suivante (' + h + ' h UTC, dans le jeu vers ' + hourFmt.format(use) + ')', other: 'la prévision suivante', ref: 'la prévision actuelle', both: 'les deux prévisions' }
+      : { with: 'Avec la prévision précédente (' + h + ' h UTC)', other: 'la prévision précédente', ref: 'la prévision actuelle', both: 'les deux prévisions' };
+    card.textContent = 'Calcul de la route avec l\'autre prévision…'; await new Promise(res => setTimeout(res, 20));
+    ecRoute = computeRoute(cfg, ecSampler(ecWind), r.depT);
+    renderEc(); drawMap();
+  } catch (e) { card.textContent = 'L\'autre prévision n\'a pas pu être chargée : ' + (e && e.message ? e.message : e); }
+  finally { btn.disabled = false; }
+}
+$('#btnRun2').addEventListener('click', compareRun);
 async function restoreSession() {
   const w = await idbGet('wind');
   if (!w || !w.grid || grid) return;                                   // rien d'enregistré, ou un vent vient d'être chargé
@@ -4404,7 +4435,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '106';
+const VERSION = '107';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
