@@ -74,11 +74,11 @@ def ranges(run, fh):
     lines = [l.split(':') for l in r.text.strip().split('\n')]
     out = {}
     for i, l in enumerate(lines):
-        if len(l) > 4 and l[3] in ('UGRD', 'VGRD') and l[4] == '10 m above ground':
+        if len(l) > 4 and ((l[3] in ('UGRD', 'VGRD') and l[4] == '10 m above ground') or (l[3] == 'PRMSL' and l[4] == 'mean sea level')):
             a = int(l[1])
             b = int(lines[i + 1][1]) - 1 if i + 1 < len(lines) else ''
             out[l[3]] = f'bytes={a}-{b}'
-    if len(out) != 2:
+    if 'UGRD' not in out or 'VGRD' not in out:
         raise RuntimeError(f'vent à 10 m introuvable dans f{fh:03d}')
     return out
 
@@ -89,7 +89,7 @@ II = np.round((90 - lats) / 0.25).astype(int)
 JJ = np.round((lons % 360) / 0.25).astype(int) % 1440
 
 
-def field(run, fh, var, rg):
+def field(run, fh, var, rg, scale=KN * 10):
     r = get(url(run, fh), headers={'Range': rg})
     with tempfile.NamedTemporaryFile(suffix='.grb2', delete=False) as f:
         f.write(r.content)
@@ -103,13 +103,20 @@ def field(run, fh, var, rg):
         os.unlink(name)
     if a.shape != (721, 1440):
         raise RuntimeError(f'grille inattendue {a.shape} pour {var} f{fh:03d}')
-    sub = a[np.ix_(II, JJ)] * KN
-    return np.clip(np.round(sub * 10), -32767, 32767).astype('<i2')
+    sub = a[np.ix_(II, JJ)] * scale
+    return np.clip(np.round(sub), -32767, 32767).astype('<i2')
 
 
 def one(run, fh):
     rg = ranges(run, fh)
-    return fh, field(run, fh, 'UGRD', rg['UGRD']), field(run, fh, 'VGRD', rg['VGRD'])
+    p = None
+    # Pression au niveau de la mer (isobares de la carte), en dixièmes d'hPa, toutes les 3 h ; facultative.
+    if fh % 3 == 0 and 'PRMSL' in rg:
+        try:
+            p = field(run, fh, 'PRMSL', rg['PRMSL'], 0.1)
+        except Exception as e:
+            print('pression absente', fh, e)
+    return fh, field(run, fh, 'UGRD', rg['UGRD']), field(run, fh, 'VGRD', rg['VGRD']), p
 
 
 def main():
@@ -129,11 +136,19 @@ def main():
     print('Prévision', rid)
     nLa, nLo = len(lats), len(lons)
     data = np.zeros((len(HOURS), 2, nLa, nLo), dtype='<i2')
+    PH = [h for h in HOURS if h % 3 == 0]
+    pres = np.zeros((len(PH), nLa, nLo), dtype='<i2')
+    pres_ok = True
     t = time.time()
     with cf.ThreadPoolExecutor(8) as ex:
-        for fh, u, v in ex.map(lambda h: one(run, h), HOURS):
+        for fh, u, v, p in ex.map(lambda h: one(run, h), HOURS):
             k = HOURS.index(fh)
             data[k, 0], data[k, 1] = u, v
+            if fh % 3 == 0:
+                if p is None:
+                    pres_ok = False
+                else:
+                    pres[PH.index(fh)] = p
     print(f'{len(HOURS)} échéances en {time.time() - t:.0f} s')
 
     base = os.path.join(out, rid)
@@ -161,6 +176,9 @@ def main():
             blk = half[:, :, i0:i0 + nh, j0:j0 + nh]
             with gzip.open(os.path.join(base, 'h', f'{la}_{lo}.bin.gz'), 'wb', compresslevel=6) as f:
                 f.write(np.ascontiguousarray(blk).tobytes())
+    if pres_ok:
+        with gzip.open(os.path.join(base, 'p1.bin.gz'), 'wb', compresslevel=6) as f:
+            f.write(np.ascontiguousarray(pres[:, ::4, ::4]).tobytes())
     man = {
         'id': rid, 'run': run.strftime('%Y-%m-%dT%H:%MZ'), 't0': int(run.timestamp() * 1000),
         'made': dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), 'scale': 0.1,
@@ -168,6 +186,8 @@ def main():
         'fine': {'dir': rid + '/f/', 'd': 0.25, 'tile': TILE, 'n': n, 'lat0': LAT0, 'lat1': LAT1, 'lon0': LON0, 'lon1': LON1, 'hours': FINE_H + 1},
         'far': {'dir': rid + '/h/', 'd': 0.5, 'tile': TILE, 'n': TILE * 2 + 1, 'lat0': LAT0, 'lat1': LAT1, 'lon0': LON0, 'lon1': LON1},
     }
+    if pres_ok:
+        man['pres'] = {'file': rid + '/p1.bin.gz', 'd': 1, 'lat0': LAT0, 'lon0': LON0, 'nLat': coarse.shape[2], 'nLon': coarse.shape[3], 'hours': PH, 'scale': 0.1}
     # On garde aussi la prévision précédente : le jeu ne passe à la nouvelle que 6 h après son heure de départ (à 0 h, 6 h, 12 h, 18 h UTC).
     keep = [rid]
     # Prévision précédente : celle du dernier passage, ou, si on republie la même, l'autre que gardait le manifeste.
@@ -178,10 +198,10 @@ def main():
     for dname in os.listdir(out):
         if len(dname) == 10 and dname.isdigit() and dname not in keep:
             shutil.rmtree(os.path.join(out, dname))
-    runs = [{'id': rid, 't0': man['t0'], 'coarse': man['coarse'], 'fine': man['fine'], 'far': man['far']}]
+    runs = [{k: man[k] for k in ('id', 't0', 'coarse', 'fine', 'far', 'pres') if k in man}]
     for r in prev.get('runs', []) + [prev]:
         if pid and r.get('id') == pid and len(runs) < 2:
-            runs.append({k: r[k] for k in ('id', 't0', 'coarse', 'fine', 'far') if k in r})
+            runs.append({k: r[k] for k in ('id', 't0', 'coarse', 'fine', 'far', 'pres') if k in r})
     man['runs'] = runs
     json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
     size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(out) for f in fs)
