@@ -577,6 +577,20 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
           <div class="actions"><button id="btnProgs" type="button">J'ai entré ces programmations dans le jeu</button>
           <button id="btnUnprogs" type="button" hidden>Je ne suis plus ces programmations (oublier)</button></div>
           <p class="hint" id="progsMsg"></p>
+          <div class="actions"><button id="btnIcs" type="button">Rappels dans mon agenda</button></div>
+          <p class="hint" id="icsMsg">Un rappel 15 minutes avant chaque programmation, dans l'agenda du téléphone.</p>
+        </div>
+      </div>
+
+      <div class="block race">
+        <h2>Vérifier la projection du jeu</h2>
+        <div class="panel">
+          <p class="hint">Dans le jeu, touche le point +24 h (ou +12 h, +48 h…) de ta projection et recopie sa position ici. L'appli la compare avec la route prévue au même moment. Le vent affiché par le jeu sur ce point est celui d'aujourd'hui : il ne compte pas ici.</p>
+          <div class="row"><label for="pjH">Point de la projection</label>
+            <select id="pjH"><option value="6">+6 h</option><option value="12">+12 h</option><option value="24" selected>+24 h</option><option value="48">+48 h</option><option value="72">+3 j</option></select></div>
+          <div class="row"><input id="pjPos" type="text" inputmode="text" autocomplete="off" placeholder="06°N 38'37&quot; - 030°W 41'00&quot;" aria-label="Position du point de la projection"></div>
+          <div class="actions"><button id="pjGo" type="button">Comparer avec la route</button></div>
+          <p class="hint" id="pjMsg"></p>
         </div>
       </div>
 
@@ -3497,6 +3511,8 @@ function renderProgs(r) {
     a = e + 1;
   }
   progList = L.slice(0, 15);
+  const rc = racing() ? roundCheck(r, progList) : null;
+  if (rc) { const d = document.createElement('div'); d.className = 'flagsum' + (rc.bad ? ' chg' : ''); d.textContent = rc.msg; box.append(d); }
   const upEnd = upwindUntil(r);
   if (upEnd != null) {
     const d = document.createElement('div'); d.className = 'flagsum';
@@ -3506,6 +3522,7 @@ function renderProgs(r) {
   L.forEach((g, i) => {
     const row = document.createElement('div'); row.className = 'k';
     const a = document.createElement('span'); a.textContent = i ? dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : 'Maintenant';
+    if (g.shift) { const m = document.createElement('small'); m.className = 'kn'; m.textContent = '+' + Math.round(g.shift * 60) + ' min de marge'; a.append(document.createElement('br'), m); }
     const b = document.createElement('span');
     const ang = 'angle ' + Math.round(Math.abs(g.twaAvg)) + '° ' + (g.twaAvg > 0 ? 'bâbord' : 'tribord'), cap = 'cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '°';
     const until = ', ' + g.sail + ', jusqu\'à ' + hourFmt.format(atT(g.t1));
@@ -3516,6 +3533,62 @@ function renderProgs(r) {
     b.append(s); row.append(a, b); box.append(row);
   });
   if (!L.length) box.textContent = 'Aucune programmation.';
+}
+/* ---------- Contournement des bouées : les programmations tiennent-elles si le bateau du jeu va moins vite ? ----------
+   Le jeu arrive souvent un peu plus tard que la route (vent, voiles…). Avec des ordres à heure fixe, un virage prévu juste après
+   une bouée peut alors tomber avant elle. On rejoue les ordres dans notre modèle avec un bateau plus lent ; si la bouée n'est plus
+   contournée, on retarde les ordres du contournement jusqu'à ce qu'elle le soit, à la vitesse prévue comme avec le bateau lent. */
+function lagFactor() {
+  // Retard mesuré sur la projection du jeu (moins de 36 h), sinon 6 % plus lent par défaut.
+  const L = state.pjLag; let f = 0.94;
+  if (L && Date.now() - L.at < 36 * 3600e3 && L.f > 0.6 && L.f < 1) f = Math.min(f, L.f - 0.02);
+  return Math.max(0.75, f);
+}
+function simOrders(L, r, f, from, shift, to = L.length - 1) {
+  const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6;
+  const T = L.map((g, i) => i >= from && i <= to && i > 0 ? g.t0 + shift : g.t0), tEnd = Math.min(L[L.length - 1].t1 + (to === L.length - 1 ? shift : 0), grid.nT - 1);
+  let la = r.steps[0].lat0, lo = r.steps[0].lon0, t = r.steps[0].t0, k = 0; const tr = [[t, la, lo]];
+  while (t < tEnd) {
+    while (k + 1 < L.length && T[k + 1] <= t + 1e-9) k++;
+    const g = L[k], w = windGrid(la, lo, t);
+    const h = g.mode === 'ang' ? (w.twd + g.twaAvg + 360) % 360 : g.hdg;
+    const bs = Math.max(sailPick(angDiff(h, w.twd), w.tws).v * coefAt(cfg, w.tws) * f, 0.3);
+    const q = dest(la, lo, h, bs * dt); t += dt; la = q[0]; lo = q[1]; tr.push([t, la, lo]);
+  }
+  return tr;
+}
+// Heure où la trace franchit la porte, ou null si elle passe du mauvais côté, touche terre ou ne l'atteint pas.
+function gateTime(tr, G) {
+  for (let i = 1; i < tr.length; i++) {
+    const [t1, a1, b1] = tr[i - 1], [t2, a2, b2] = tr[i];
+    if (isLand(a2, b2) || G.wall(a1, b1, a2, b2)) return null;
+    const x = G.cross(a1, b1, a2, b2); if (x !== null) return t1 + (t2 - t1) * x;
+  }
+  return null;
+}
+function roundCheck(r, L) {
+  if (!r || !r.ok || !grid || L.length < 2) return null;
+  const tEnd = L[L.length - 1].t1, gates = (viaAhead(target()) || []).filter(g => g.name);
+  // Première bouée que la route contourne pendant les programmations.
+  let gate = null, tg = null;
+  for (const g of gates) { const G = gateGeom(g); for (const s of r.steps) { if (s.t0 > tEnd) break; const e = dest(s.lat0, s.lon0, s.hdg, s.bs * (s.t1 - s.t0)), x = G.cross(s.lat0, s.lon0, e[0], e[1]); if (x !== null) { gate = g; tg = s.t0; break; } } if (gate) break; }
+  if (!gate) return null;
+  const G = gateGeom(gate), f = lagFactor(), pc = Math.round((1 - f) * 100);
+  let to = L.length - 1;
+  const ok = (ff, from, sh) => gateTime(simOrders(L, r, ff, from, sh, to), G) !== null;
+  if (ok(1, 0, 0) && ok(f, 0, 0)) return { msg: 'Contournement de ' + gate.name + ' vérifié : même avec un bateau ' + pc + ' % plus lent que prévu, ces ordres font bien le tour de la bouée.' };
+  // Ordres concernés : ceux des 6 heures avant le passage prévu, et après.
+  let from = L.findIndex((g, i) => i > 0 && g.t0 >= tg - 6); if (from < 1) from = 1;
+  for (let sh = 0.25; sh <= 4 + 1e-9; sh += 0.25) {
+    // Seuls les ordres autour du contournement bougent (jusqu'à 6 h après la bouée), et ceux qu'ils rattraperaient.
+    to = from; while (to + 1 < L.length && (L[to + 1].t0 <= tg + 6 || L[to + 1].t0 < L[to].t0 + sh + 0.25)) to++;
+    if (ok(f, from, sh) && ok(1, from, sh)) {
+      for (let i = from; i <= to; i++) { L[i].t0 += sh; L[i].shift = sh; L[i].t1 = i < to ? L[i + 1].t0 + sh : L[i].t1 + (i === L.length - 1 ? sh : 0); }
+      L[from - 1].t1 = L[from].t0;
+      return { msg: 'Contournement de ' + gate.name + ' : si ton bateau va ' + pc + ' % moins vite que prévu, les ordres à l\'heure exacte font tourner avant la bouée. J\'ai retardé de ' + Math.round(sh * 60) + ' min les ordres à partir de ' + dayFmt.format(atT(L[from].t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(L[from].t0)) + ' (heures ci-dessous déjà corrigées). Vérifie dans le jeu que la projection passe bien au sud de la bouée.' };
+    }
+  }
+  return { bad: true, msg: 'Attention, contournement de ' + gate.name + ' : je ne trouve pas d\'heures sûres pour ces ordres. Vérifie la projection du jeu autour de la bouée, et refais le calcul quand tu en seras plus près.' };
 }
 // Profil : force du vent et vitesse du bateau heure par heure, avec l'angle au vent en dessous et les manœuvres en traits verticaux.
 // Profil : vitesses du vent et du bateau, angle au vent coloré par bord, manœuvres en repères. Fenêtre de 48 h, 5 jours ou toute la route.
@@ -4298,7 +4371,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '102';
+const VERSION = '103';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4445,6 +4518,58 @@ $('#gpxIn').addEventListener('change', async ev => {
   ev.target.value = '';
 });
 $('#gpxClear').addEventListener('click', () => { state.ext = null; saveState(); renderExt(); drawMap(); });
+/* ---------- Rappels : un fichier d'agenda (.ics) avec une alarme 15 min avant chaque ordre ---------- */
+function icsOrders() {
+  if (state.progs && state.progs.orders.some(o => o.ms > Date.now())) return state.progs.orders;
+  return progList.map(g => ({ ms: atT(g.t0).getTime(), mode: g.mode, val: g.mode === 'ang' ? Math.round(Math.abs(g.twaAvg)) : Math.round(g.hdg) % 360, side: g.twaAvg > 0 ? 'bâbord' : 'tribord', sail: g.sail }));
+}
+$('#btnIcs').addEventListener('click', async () => {
+  const msg = $('#icsMsg'), O = grid ? icsOrders().filter(o => o.ms > Date.now() + 60e3) : [];
+  if (!O.length) { msg.textContent = 'Aucune programmation à venir : calcule d\'abord la route.'; return; }
+  const z = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''), esc = t => t.replace(/[\\;,]/g, m => '\\' + m);
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//BreizhApps//Routage VR//FR', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  O.forEach((o, i) => {
+    const txt = orderText(o) + (o.mode === 'ang' ? ', cadenas fermé' : ', cadenas ouvert') + ', ' + o.sail;
+    L.push('BEGIN:VEVENT', 'UID:vr-' + o.ms + '-' + i + '@breizhapps', 'DTSTAMP:' + z(Date.now()), 'DTSTART:' + z(o.ms), 'DTEND:' + z(o.ms + 10 * 60e3),
+      'SUMMARY:' + esc('VR ' + COURSE.name + ' : ' + txt), 'DESCRIPTION:' + esc('Programmation ' + (i + 1) + ' : ' + txt + '. Vérifie que le jeu l\'a bien enregistrée.'),
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + esc('Dans 15 min : ' + txt), 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  const file = new File([L.join('\r\n') + '\r\n'], 'programmations-vr.ics', { type: 'text/calendar' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Programmations VR' }); msg.textContent = O.length + ' rappels envoyés. Choisis ton agenda (Samsung Calendar ou Agenda) pour les ajouter.'; return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+  msg.textContent = O.length + ' rappels téléchargés (programmations-vr.ics) : ouvre le fichier pour les ajouter à ton agenda.';
+});
+/* ---------- Projection du jeu : retard ou avance du bateau sur la route prévue ---------- */
+$('#pjGo').addEventListener('click', () => {
+  const msg = $('#pjMsg'), p = parsePos($('#pjPos').value), h = +$('#pjH').value, r = results[selected];
+  msg.classList.remove('err');
+  if (!p) { msg.classList.add('err'); msg.textContent = 'Je ne comprends pas cette position. Exemple : 06°N 38\'37" - 030°W 41\'00"'; return; }
+  const P = state.progs && state.progs.pts && state.progs.pts.length > 1 ? state.progs.pts : r && r.ok && grid ? routePts(r) : null;
+  if (!P) { msg.classList.add('err'); msg.textContent = 'Calcule d\'abord la route.'; return; }
+  const now = Date.now(), T = now + h * 3600e3;
+  if (T > P[P.length - 1][0]) { msg.classList.add('err'); msg.textContent = 'La route prévue s\'arrête avant ce moment : prends un point plus proche.'; return; }
+  // Point de la route le plus proche de la projection, minute par minute.
+  const at = ms => { let i = 0; while (i + 1 < P.length && P[i + 1][0] <= ms) i++; const a = P[i], b = P[Math.min(i + 1, P.length - 1)], f = b[0] > a[0] ? Math.max(0, Math.min(1, (ms - a[0]) / (b[0] - a[0]))) : 0; return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; };
+  let best = Infinity, tb = T;
+  for (let ms = Math.max(P[0][0], T - 12 * 3600e3); ms <= Math.min(P[P.length - 1][0], T + 12 * 3600e3); ms += 60e3) { const q = at(ms), d = hav(p.lat, p.lon, q[0], q[1]); if (d < best) { best = d; tb = ms; } }
+  const ref = at(T), gap = hav(p.lat, p.lon, ref[0], ref[1]), lag = (T - tb) / 3600e3, side = best;
+  const mins = Math.round(Math.abs(lag) * 60), dur = mins >= 60 ? Math.floor(mins / 60) + ' h ' + String(mins % 60).padStart(2, '0') : mins + ' min';
+  const head = 'À +' + h + ' h (' + clockFmt.format(new Date(T)) + '), le jeu te place ' + Math.round(gap) + ' Mn du point prévu par la route. ';
+  let body;
+  if (mins < 15) body = 'Tu es dans les temps : le jeu et la route sont d\'accord.';
+  else if (lag > 0) body = 'La route passait à cet endroit vers ' + hourFmt.format(new Date(tb)) + ' : tu as environ ' + dur + ' de retard sur la route.';
+  else body = 'La route n\'y passera que vers ' + hourFmt.format(new Date(tb)) + ' : tu as environ ' + dur + ' d\'avance sur la route.';
+  if (side > 15) body += ' Tu es aussi ' + Math.round(side) + ' Mn à côté de la route : vérifie tes programmations (cadenas, angle ou cap).';
+  // Le retard mesuré sert de marge pour les contournements de bouées.
+  const f = (T - now) / (T - now + (T - tb));
+  if (lag > 0.25 && f > 0.6) { state.pjLag = { at: now, f }; saveState(); if (r && r.ok) renderProgs(r); body += ' J\'en tiens compte pour les marges autour des bouées (onglet Route, programmations).'; }
+  else if (Math.abs(lag) < 0.25) { state.pjLag = null; saveState(); if (r && r.ok) renderProgs(r); }
+  msg.textContent = head + body;
+});
 // Programmations entrées dans le jeu : on garde leurs heures et la route prévue, pour les montrer sur la carte et suivre l'écart.
 const orderText = o => (o.mode === 'ang' ? 'Angle ' + o.val + '° ' + o.side : 'Cap ' + String(o.val).padStart(3, '0') + '°');
 function renderProgsSaved() {
