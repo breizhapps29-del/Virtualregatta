@@ -7,8 +7,10 @@
 <script>try{if(localStorage.getItem('routage-theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
 <title>Routage Jules Verne</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="favicon-32.png" sizes="32x32">
+<link rel="icon" href="icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="banner.webp" as="image">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap">
 <style>
@@ -276,13 +278,39 @@ body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) +
   .instr .pair .val{font-size:1.45rem}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- Identité visuelle : bandeau de nuit au large, logo du trimaran, surfaces à reliefs doux ---------- */
+body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transparent 60%),var(--bg);background-attachment:fixed}
+.hero{position:relative;margin:-14px calc(-1 * max(16px,env(safe-area-inset-left,0px))) 0;padding:22px max(16px,env(safe-area-inset-left,0px)) 18px;min-height:150px;
+  display:flex;align-items:flex-end;gap:12px;color:#F3F7FA;isolation:isolate;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;z-index:-2;background:url(banner.webp) 100% 55%/cover no-repeat}
+.hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,rgba(6,15,22,.88) 0%,rgba(6,15,22,.55) 48%,rgba(6,15,22,.12) 100%),linear-gradient(0deg,var(--bg) 0%,rgba(8,19,28,0) 34%)}
+.hero .logo{width:52px;height:52px;border-radius:14px;flex:none;box-shadow:0 6px 18px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.12);align-self:flex-end}
+.hero .ttl{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.hero h1{font-size:1.65rem;color:#F3F7FA;text-shadow:0 2px 12px rgba(0,0,0,.55)}
+.hero .sub{font-size:.82rem;color:rgba(230,240,246,.78);letter-spacing:.02em}
+.hero .ver{position:absolute;top:12px;right:max(16px,env(safe-area-inset-right,0px));padding:3px 9px;border-radius:999px;background:rgba(6,15,22,.55);border:1px solid rgba(255,255,255,.14);color:rgba(230,240,246,.85);font-size:.76rem;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+:root[data-theme="light"] .hero::after{background:linear-gradient(90deg,rgba(6,15,22,.85) 0%,rgba(6,15,22,.5) 48%,rgba(6,15,22,.1) 100%),linear-gradient(0deg,var(--bg) 0%,rgba(233,239,242,0) 30%)}
+/* Surfaces : un léger dégradé et une ombre portée, pour lire les cartes comme des instruments posés sur la table à cartes. */
+.panel,.binst,.bcard,.verdict,.rescard{background-image:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 60%);box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 12px 28px -16px rgba(0,0,0,.6)}
+:root[data-theme="light"] .panel,:root[data-theme="light"] .binst,:root[data-theme="light"] .bcard,:root[data-theme="light"] .verdict,:root[data-theme="light"] .rescard{background-image:none;box-shadow:0 1px 2px rgba(14,34,51,.06),0 10px 24px -18px rgba(14,34,51,.35)}
+.binst{border-color:color-mix(in srgb,var(--line) 70%,var(--wind) 30%)}
+.fab{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 88%,#fff 12%),var(--accent));box-shadow:0 10px 24px -6px color-mix(in srgb,var(--accent) 45%,transparent),0 4px 10px rgba(0,0,0,.35)}
+/* Barre d'onglets : verre dépoli, l'onglet actif dans une pastille ambre. */
+.tabs{background:color-mix(in srgb,var(--surface) 82%,transparent);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3)}
+.tabs button{border-top:0;position:relative}
+.tabs button svg{padding:3px 14px;width:54px;height:30px;border-radius:999px;transition:background-color .18s ease,color .18s ease;box-sizing:border-box}
+.tabs button[aria-current="page"]{color:var(--fg)}
+.tabs button[aria-current="page"] svg{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
+@media (prefers-reduced-motion:reduce){.tabs button svg{transition:none}}
 </style>
 <script src="geo/geo.js"></script>
 </head>
 <body>
 <div class="page">
-  <header class="top">
-    <h1>Routage Jules Verne</h1>
+  <header class="top hero">
+    <img class="logo" src="logo-128.png" alt="" width="52" height="52">
+    <div class="ttl"><h1>Routage Jules Verne</h1><span class="sub" id="heroSub">Virtual Regatta Offshore</span></div>
     <span class="ver" id="ver"></span>
   </header>
 
@@ -4529,7 +4557,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '109';
+const VERSION = '110';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5258,7 +5286,7 @@ $('#ver').textContent = 'version ' + VERSION;
 $('#about').textContent = 'Version ' + VERSION + '. Vent : modèle GFS de la NOAA, distribué par Open-Meteo, limité à environ six téléchargements par jour. Côtes et Antarctique approchés : vérifie toujours la route avec le jeu. Polaire relevée dans le jeu, de 2 à 30 nds de vent. Tes réglages et la dernière route restent enregistrés sur cet appareil.';
 // Interface propre à la course choisie
 (function setupCourse() {
-  document.title = COURSE.title; $('h1').textContent = COURSE.title;
+  document.title = COURSE.title; $('h1').textContent = COURSE.title.replace(/^Routage /, ''); $('#heroSub').textContent = 'Routage ' + ({ ultim: 'Ultim', imoca: 'IMOCA', class40: 'Class40' }[COURSE.boat || 'ultim'] || '') + ' · Virtual Regatta Offshore';
   $('#course').value = COURSE_ID;
   const so = $('#mode option[value="start"]'); if (so) so.textContent = COURSE.startLine.charAt(0).toUpperCase() + COURSE.startLine.slice(1) + ', avant le départ';
   if (COURSE_ID === 'rhum') {
