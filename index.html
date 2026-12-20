@@ -4291,7 +4291,7 @@ function drawMap() {
     const vio = theme === 'night' ? '#C9A2FF' : '#7A3FC4';
     PG.orders.forEach((o, i) => {
       const q = progAt(o.ms); if (!q) return; const [x, y] = XY(q[0], uw(q[1])), past = o.ms < Date.now();
-      progMarks.push({ x, y, fill: vio, past });
+      progMarks.push({ x, y, fill: vio, past, n: i + 1, txt: '#FFFFFF' });
       mapHits.push({ x, y, r: 14, text: 'Programmation ' + (i + 1) + ' : ' + clockFmt.format(new Date(o.ms)) + ', ' + orderText(o) + ', ' + o.sail + (past ? ' (passée)' : '') + '.' });
     });
   }
@@ -4314,7 +4314,7 @@ function drawMap() {
         if (!i) return; const b = boatAt(r, g.t0); if (!b) return; const [x, y] = XY(b.lat, b.lon);
         const o = { mode: g.mode, val: g.mode === 'ang' ? Math.round(Math.abs(g.twaAvg)) : Math.round(g.hdg) % 360, side: g.twaAvg > 0 ? 'bâbord' : 'tribord' };
         mapHits.push({ x, y, r: 14, text: 'Programmation ' + (i + 1) + ' : ' + clockFmt.format(atT(g.t0)) + ', ' + orderText(o) + (o.mode === 'ang' ? ' (cadenas fermé)' : ' (cadenas ouvert)') + ', ' + g.sail + '.' });
-        progMarks.push({ x, y, fill: col('--surface'), edge: vio });
+        progMarks.push({ x, y, fill: col('--surface'), edge: vio, n: i + 1, txt: vio });
       });
     }
     if (!showProg && !PG) legs.forEach((L, i) => {
@@ -4346,27 +4346,45 @@ function drawMap() {
     }
   }
   // Losanges de programmation, dessinés au-dessus des traits de route pour rester visibles.
+  // Losange arrondi numéroté comme dans la liste des programmations, avec une ombre portée.
+  const diamond = (x, y, a, b, rr) => { // demi-hauteur a, demi-largeur b, coins arrondis rr
+    const P = [[x, y - a], [x + b, y], [x, y + a], [x - b, y]];
+    c.beginPath(); c.moveTo((P[3][0] + P[0][0]) / 2, (P[3][1] + P[0][1]) / 2);
+    for (let k = 0; k < 4; k++) c.arcTo(P[k][0], P[k][1], P[(k + 1) % 4][0], P[(k + 1) % 4][1], rr);
+    c.closePath();
+  };
   progMarks.forEach(m => {
-    c.globalAlpha = m.past ? 0.45 : 1; c.lineWidth = 2.5; c.fillStyle = m.fill; c.strokeStyle = m.edge || halo;
-    c.beginPath(); c.moveTo(m.x, m.y - 10); c.lineTo(m.x + 8, m.y); c.lineTo(m.x, m.y + 10); c.lineTo(m.x - 8, m.y); c.closePath();
-    if (m.edge) { c.save(); c.strokeStyle = halo; c.lineWidth = 6; c.stroke(); c.restore(); }
-    c.fill(); c.stroke(); c.globalAlpha = 1;
+    c.save(); c.globalAlpha = m.past ? 0.45 : 1;
+    diamond(m.x, m.y, 12, 11, 3);
+    c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 6; c.shadowOffsetY = 2;
+    c.fillStyle = m.fill; c.fill(); c.shadowColor = 'transparent';
+    c.lineWidth = 2; c.strokeStyle = m.edge || 'rgba(255,255,255,0.9)'; c.stroke();
+    if (m.n) { c.fillStyle = m.txt; c.font = '700 ' + (m.n > 9 ? 9 : 10.5) + 'px ' + fBody; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(m.n), m.x, m.y + 0.5); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; }
+    c.restore();
   });
   // 8. Bouées : posées dans le jeu (rouge, comme dans le jeu) et à poser (couleur d'accent)
-  const flag = (x, y, fill, txt) => {
-    c.strokeStyle = ink; c.lineWidth = 2; c.beginPath(); c.moveTo(x, y + 1); c.lineTo(x, y - 20); c.stroke();
-    c.fillStyle = fill; c.strokeStyle = halo; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y - 20); c.lineTo(x + 13, y - 15.5); c.lineTo(x, y - 11); c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = ink; c.beginPath(); c.arc(x, y, 2.4, 0, 7); c.fill();
+  // Bouée : pastille numérotée sur une pointe qui touche l'endroit exact, avec un point de position et une ombre.
+  const flag = (x, y, fill, txt, tc) => {
+    const R = 10, cy = y - 19;
+    c.save();
+    c.shadowColor = 'rgba(0,0,0,0.5)'; c.shadowBlur = 7; c.shadowOffsetY = 2;
+    c.beginPath(); c.arc(x, cy, R, Math.PI * 0.62, Math.PI * 2.38); c.lineTo(x, y - 3); c.closePath();
+    c.fillStyle = fill; c.fill(); c.shadowColor = 'transparent';
+    c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,0.92)'; c.stroke();
+    c.fillStyle = 'rgba(255,255,255,0.18)'; c.beginPath(); c.arc(x - 3, cy - 3.5, 4.5, 0, 7); c.fill();
+    if (txt) { c.fillStyle = tc || '#FFFFFF'; c.font = '700 ' + (txt.length > 1 ? 10 : 11.5) + 'px ' + fBody; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(txt, x, cy + 0.5); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; }
+    c.fillStyle = fill; c.strokeStyle = halo; c.lineWidth = 2; c.beginPath(); c.arc(x, y, 3, 0, 7); c.stroke(); c.fill();
+    c.restore();
   };
   const posed = racing() && state.posed && state.posed.flags ? state.posed.flags.filter(f => f.ms > Date.now() - 3600e3) : [];
   const near = (a, b) => Math.abs(a.lat - b.lat) < 0.02 && Math.abs(normLon(a.lon - b.lon)) < 0.02;
   const flagsDrawn = [];
   const posTxt = (la, lo) => fmtDM(la, 'N', 'S') + ', ' + fmtDM(lo, 'E', 'O');
-  posed.forEach((f, i) => { const [x, y] = XY(f.lat, uw(f.lon)); flag(x, y, '#E0453A', ''); flagsDrawn.push([x, y, String(i + 1)]);
-    mapHits.push({ x: x + 5, y: y - 10, r: 16, text: 'Bouée posée ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', passage prévu ' + clockFmt.format(new Date(f.ms)) + '.' }); });
-  if (showRoute && !PG) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), ''); flagsDrawn.push([x, y, String(i + 1)]);
+  posed.forEach((f, i) => { const [x, y] = XY(f.lat, uw(f.lon)); flag(x, y, '#E0453A', String(i + 1), '#FFFFFF'); flagsDrawn.push([x, y, String(i + 1)]);
+    mapHits.push({ x, y: y - 14, r: 16, text: 'Bouée posée ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', passage prévu ' + clockFmt.format(new Date(f.ms)) + '.' }); });
+  if (showRoute && !PG) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), String(i + 1), col('--accent-fg')); flagsDrawn.push([x, y, String(i + 1)]);
     const from = i ? flagList[i - 1] : START;
-    mapHits.push({ x: x + 5, y: y - 10, r: 16, text: 'Bouée à poser ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', vers ' + clockFmt.format(atT(f.t)) + '. Cap ' + Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360 + '°, ' + Math.round(hav(from.lat, from.lon, f.lat, f.lon)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau') + '.' }); });
+    mapHits.push({ x, y: y - 14, r: 16, text: 'Bouée à poser ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', vers ' + clockFmt.format(atT(f.t)) + '. Cap ' + Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360 + '°, ' + Math.round(hav(from.lat, from.lon, f.lat, f.lon)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau') + '.' }); });
   // Prochaine bouée : anneau ambré et fiche en haut à gauche de la carte (heure, cap et distance depuis le bateau).
   const hud = $('#mapHud'), ahead = racing() ? (posedAhead() || []) : [];
   const nb = ahead.length ? { lat: ahead[0].lat, lon: uw(ahead[0].lon), ms: ahead[0].ms, n: (state.posed.flags.indexOf(ahead[0]) + 1) || 1, posed: true } : showRoute && !PG && flagList.length && START !== OUESSANT ? { lat: flagList[0].lat, lon: flagList[0].lon, ms: atT(flagList[0].t).getTime(), n: 1, posed: false } : null;
@@ -4384,9 +4402,8 @@ function drawMap() {
     hud.append(bb, document.createTextNode(orderText(o) + ', ' + o.sail + ' (dans ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + String(mins % 60).padStart(2, '0') : mins + ' min') + ')'));
   } else hud.hidden = true;
   // Étiquettes, dans l'ordre d'importance : bateau, numéros de bouées, heures sur la route
-  flagsDrawn.forEach(([x, y]) => taken.push({ x0: x - 3, y0: y - 21, x1: x + 14, y1: y + 3 }));
+  flagsDrawn.forEach(([x, y]) => taken.push({ x0: x - 11, y0: y - 30, x1: x + 11, y1: y + 4 }));
   startLabel();
-  flagsDrawn.forEach(([x, y, n]) => { c.font = '700 11px ' + fBody; const w = c.measureText(n).width, box = { x0: x - w - 6, y0: y - 30, x1: x - 2, y1: y - 17 }; if (!hit(box)) { taken.push(box); label(n, x - w - 4, y - 19, '700 11px ' + fBody); } });
   (typeof ticks !== 'undefined' ? ticks : []).forEach(([x, y, dt]) => place(dt.getHours() === 0 ? dayFmt.format(dt).replace(/\.$/, '') + ' 0 h' : dt.getHours() + ' h', x, y, (dt.getHours() === 0 ? '700 ' : '500 ') + '11px ' + fBody));
   // 9. Porte ou cible
   const gt = goalGate(), vg = viaGate();
@@ -4394,6 +4411,11 @@ function drawMap() {
     const [a, b] = gateEnds(g), [x1, y1] = XY(a.lat, a.lon), [x2, y2] = XY(b.lat, b.lon);
     c.lineWidth = 6; c.strokeStyle = halo; gline([[a.lat, a.lon], [b.lat, b.lon]]); c.stroke();
     c.strokeStyle = col('--accent'); c.lineWidth = 3; c.setLineDash([8, 5]); gline([[a.lat, a.lon], [b.lat, b.lon]]); c.stroke(); c.setLineDash([]);
+    // Bouée de parcours à chaque extrémité : bouée gonflable jaune, reflet et ombre.
+    [[x1, y1], [x2, y2]].forEach(([mx, my]) => { if (mx === HID[0]) return; c.save(); c.shadowColor = 'rgba(0,0,0,0.5)'; c.shadowBlur = 5; c.shadowOffsetY = 2;
+      const gr = c.createRadialGradient(mx - 2, my - 2, 1, mx, my, 7); gr.addColorStop(0, '#FFE08A'); gr.addColorStop(1, '#F29A1F');
+      c.fillStyle = gr; c.beginPath(); c.arc(mx, my, 6.5, 0, 7); c.fill(); c.shadowColor = 'transparent'; c.lineWidth = 1.5; c.strokeStyle = 'rgba(40,20,0,0.65)'; c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.7)'; c.beginPath(); c.arc(mx - 2, my - 2.2, 1.7, 0, 7); c.fill(); c.restore(); });
     const gx = x1 === HID[0] ? x2 : x2 === HID[0] ? x1 : Math.min(x1, x2), gy = y1 === HID[1] ? y2 : y2 === HID[1] ? y1 : Math.min(y1, y2);
     if (gx !== HID[0]) place(name, gx, gy, '600 12px ' + fBody);
   };
@@ -4408,15 +4430,36 @@ function drawMap() {
     label('Cible', x + 11, y - 6, '600 12px ' + fBody);
   }
   // 10. Bateau : position saisie (orientée selon le premier cap), et position prévue à l'heure du curseur
+  // Bateau vu du ciel : trimaran Ultim (coque centrale, deux flotteurs, bras cintrés, mât), liseré et ombre portée.
   const boat = (x, y, hdg, fill, size) => {
     c.save(); c.translate(x, y); c.rotate(hdg * D2R); const s = size / 12;
-    c.fillStyle = fill; c.strokeStyle = halo; c.lineWidth = 2;
-    c.beginPath(); c.moveTo(0, -13 * s); c.quadraticCurveTo(7 * s, -2 * s, 5.5 * s, 10 * s); c.lineTo(-5.5 * s, 10 * s); c.quadraticCurveTo(-7 * s, -2 * s, 0, -13 * s); c.closePath(); c.stroke(); c.fill(); c.restore();
+    const hull = (cx, y0, y1, w) => { const L = y1 - y0; c.moveTo(cx * s, y0 * s);
+      c.bezierCurveTo((cx + w * 0.62) * s, (y0 + L * 0.18) * s, (cx + w * 0.52) * s, (y0 + L * 0.72) * s, (cx + w * 0.36) * s, y1 * s);
+      c.lineTo((cx - w * 0.36) * s, y1 * s);
+      c.bezierCurveTo((cx - w * 0.52) * s, (y0 + L * 0.72) * s, (cx - w * 0.62) * s, (y0 + L * 0.18) * s, cx * s, y0 * s); c.closePath(); };
+    const hulls = () => { c.beginPath(); hull(0, -16, 13, 5.6); hull(-9, -10, 12, 2.8); hull(9, -10, 12, 2.8); };
+    const beams = () => { c.beginPath(); c.moveTo(-9 * s, 0); c.quadraticCurveTo(0, -4.2 * s, 9 * s, 0); c.moveTo(-9 * s, 8.5 * s); c.quadraticCurveTo(0, 5.2 * s, 9 * s, 8.5 * s); };
+    c.lineJoin = 'round'; c.lineCap = 'round';
+    c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 8; c.shadowOffsetY = 2;
+    beams(); c.lineWidth = 1.8 * s + 3; c.strokeStyle = halo; c.stroke();
+    hulls(); c.lineWidth = 3; c.strokeStyle = halo; c.stroke(); c.shadowColor = 'transparent';
+    beams(); c.lineWidth = 1.8 * s; c.strokeStyle = fill; c.stroke();
+    hulls(); c.fillStyle = fill; c.fill();
+    // Reflet le long de la coque centrale et mât.
+    c.fillStyle = 'rgba(255,255,255,0.45)'; c.beginPath(); c.moveTo(-0.4 * s, -14 * s); c.quadraticCurveTo(-1.6 * s, -4 * s, -1.2 * s, 9 * s); c.lineTo(-0.3 * s, 9 * s); c.closePath(); c.fill();
+    c.fillStyle = halo; c.beginPath(); c.arc(0, -2.5 * s, Math.max(1.2, 0.9 * s), 0, 7); c.fill();
+    c.restore();
   };
-  if (START !== OUESSANT) { c.fillStyle = col('--accent'); c.globalAlpha = 0.22; c.beginPath(); c.arc(sx, sy, 18, 0, 7); c.fill(); c.globalAlpha = 1; }
-  if (showRoute && START !== OUESSANT) boat(sx, sy, r.steps[0].hdg, col('--accent'), 12);
+  if (START !== OUESSANT) {
+    // Halo de position et vecteur de cap (2 h de route) devant le bateau.
+    const gl = c.createRadialGradient(sx, sy, 4, sx, sy, 26); gl.addColorStop(0, 'rgba(242,180,65,0.45)'); gl.addColorStop(1, 'rgba(242,180,65,0)');
+    c.fillStyle = gl; c.beginPath(); c.arc(sx, sy, 26, 0, 7); c.fill();
+    if (showRoute) { const s0 = r.steps[0], q = dest(START.lat, START.lon, s0.hdg, s0.bs * 2), [qx, qy] = XY(q[0], q[1]);
+      if (qx !== HID[0] && Math.hypot(qx - sx, qy - sy) > 22) { c.save(); c.strokeStyle = col('--accent'); c.lineWidth = 2; c.setLineDash([2, 4]); c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, sy); c.lineTo(qx, qy); c.stroke(); c.restore(); } }
+  }
+  if (showRoute && START !== OUESSANT) boat(sx, sy, r.steps[0].hdg, col('--accent'), 15);
   else { c.fillStyle = col('--accent'); c.strokeStyle = halo; c.lineWidth = 2; c.beginPath(); c.arc(sx, sy, 6, 0, 7); c.stroke(); c.fill(); }
-  if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, b.s.hdg, ink, 11); } }
+  if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, b.s.hdg, ink, 13); } }
   // Bateau de la route importée, à l'heure du curseur (turquoise), pour voir qui est devant.
   if (state.ext && state.ext.pts && grid) {
     const P = state.ext.pts, ms = grid.t0 + t * 3600e3, q = extAt(P, ms);
@@ -4573,7 +4616,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '111';
+const VERSION = '112';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
