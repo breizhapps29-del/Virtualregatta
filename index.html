@@ -261,7 +261,7 @@ details > * + *{margin-top:12px}
 body.oncourse{padding-bottom:calc(var(--bar) + env(safe-area-inset-bottom,0px) + 86px)}
 /* Barre d'onglets, fixée en bas comme dans une appli */
 .tabs{
-  position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(5,1fr);
+  position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(6,1fr);
   background:var(--surface);border-top:1px solid var(--line);
   padding-bottom:env(safe-area-inset-bottom,0px);
   padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);
@@ -334,6 +334,38 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 .bbar i{border-radius:5px}
 .bbar::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 2px),var(--surface) calc(10% - 2px) 10%);pointer-events:none}
 .bbar.thin::after{display:none}
+
+/* Six onglets : pastilles un peu plus étroites */
+.tabs button{font-size:.72rem}
+.tabs button svg{width:46px;padding:3px 11px}
+/* Présentation au premier lancement */
+#intro{position:fixed;inset:0;z-index:90;display:flex;align-items:flex-end;justify-content:center;background:rgba(3,8,12,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#intro[hidden]{display:none}
+.ibox{position:relative;width:min(560px,100%);max-height:100dvh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 -20px 50px rgba(0,0,0,.5)}
+@media (min-height:760px) and (min-width:600px){#intro{align-items:center}.ibox{border-radius:22px}}
+.iskip{position:absolute;top:12px;right:12px;z-index:2;background:transparent;border:0;color:var(--muted);padding:8px 10px;min-height:44px}
+.ivp{overflow:hidden;touch-action:pan-y}
+.itrack{display:flex;transition:transform .35s cubic-bezier(.3,.7,.3,1)}
+@media (prefers-reduced-motion:reduce){.itrack{transition:none}}
+.islide{flex:0 0 100%;min-width:0;padding:6px 4px 2px}
+.islide img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;display:block;background:#0F2130}
+.islide h2{font-size:1.55rem;margin:14px 0 6px}
+.islide p{margin:0 0 8px;color:var(--fg);line-height:1.45}
+.islide p.m{color:var(--muted);font-size:.92rem}
+.idots{display:flex;justify-content:center;gap:7px;margin:8px 0 10px}
+.idots i{width:7px;height:7px;border-radius:50%;background:var(--line);transition:width .2s,background-color .2s}
+.idots i.on{width:20px;border-radius:4px;background:var(--accent)}
+.inever{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.92rem;min-height:44px}
+.inever input{width:20px;height:20px;accent-color:var(--accent)}
+.inav{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:4px}
+.help details{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:0 14px;margin-bottom:10px}
+.help summary{cursor:pointer;font-family:var(--font-display);font-weight:600;font-size:1.15rem;padding:14px 0;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.help summary::-webkit-details-marker{display:none}
+.help summary::after{content:"+";color:var(--accent);font-size:1.4rem;line-height:1}
+.help details[open] summary::after{content:"–"}
+.help details p,.help details ul{margin:0 0 12px;line-height:1.5}
+.help details ul{padding-left:18px}
+.help details li{margin-bottom:6px}
 </style>
 <script src="geo/geo.js"></script>
 </head>
@@ -761,6 +793,65 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
     <p class="hint" id="about"></p>
   </section>
 
+  <section class="tab" id="tab-aide" hidden>
+    <div class="block">
+      <h2>Comment marche l'appli</h2>
+      <div class="panel">
+        <p>Routage VR calcule la route la plus rapide pour ton bateau dans Virtual Regatta Offshore, avec la même prévision de vent que le jeu (modèle américain GFS, mis à jour toutes les 6 h). Elle te donne ensuite les ordres à entrer dans le jeu.</p>
+        <div class="actions"><button type="button" id="introAgain">Revoir la présentation</button></div>
+      </div>
+    </div>
+    <div class="block help">
+      <details open><summary>1. Faire le point</summary>
+        <p>Dans le jeu, fais une capture d'écran de la carte (ou de la vue 3D), puis touche <b>« Faire le point avec une capture »</b> dans l'onglet Course. L'appli lit ta position, ton angle au vent, ta vitesse, le vent, ton énergie et ton classement.</p>
+        <p>Tu peux aussi saisir la position à la main dans Réglages, au format du jeu : <i>06°N 38'37" - 030°W 41'00"</i>.</p>
+      </details>
+      <details><summary>2. Calculer la route</summary>
+        <p>Dans l'onglet Course, touche <b>« Mettre à jour la route »</b>. L'appli charge le vent et cherche la route la plus rapide jusqu'à l'arrivée, en passant les marques du parcours (Fernando de Noronha…) et en évitant les terres et les zones interdites.</p>
+        <p>La prévision change toutes les 6 h dans le jeu (l'heure de la suivante est affichée en haut de l'onglet Course). <b>Refais le calcul après chaque nouvelle prévision</b> : c'est là que tu gagnes des places.</p>
+      </details>
+      <details><summary>3. Programmer le bateau</summary>
+        <p>L'onglet Route liste les <b>programmations</b> à entrer dans le jeu, avec l'heure, le cap ou l'angle au vent, le cadenas et la voile :</p>
+        <ul><li><b>Angle, cadenas fermé</b> : le bateau garde le même angle au vent, son cap suit le vent.</li><li><b>Cap, cadenas ouvert</b> : le bateau garde le même cap.</li></ul>
+        <p>Une fois les ordres entrés dans le jeu, touche <b>« J'ai entré ces programmations dans le jeu »</b> : ils s'affichent sur la carte (losanges violets numérotés) et la prochaine est rappelée en haut de la carte.</p>
+        <p>Près d'une bouée, l'appli vérifie que les ordres font bien le tour même si ton bateau va un peu moins vite que prévu, et ajoute une marge si besoin (« +30 min de marge »). <b>Vérifie toujours dans la projection du jeu</b> que la courbe contourne la bouée et reste hors des hachures rouges.</p>
+        <p><b>« Rappels dans mon agenda »</b> ajoute une alarme 15 min avant chaque ordre.</p>
+      </details>
+      <details><summary>4. Lire la carte</summary>
+        <ul>
+          <li><b>Globe</b> : fais-le tourner avec un doigt, zoome avec deux. Les boutons Tout et Mnt recentrent sur la course ou sur maintenant.</li>
+          <li><b>Couleurs de la mer</b> : la force du vent. Les traînées blanches suivent le vent (bouton <b>Flux</b>). Pointillés jaunes : vent faible, moins de 7 nœuds, à éviter.</li>
+          <li><b>Isob.</b> : lignes de pression, A anticyclone et D dépression.</li>
+          <li><b>Route</b> : rouge bâbord, verte tribord. Points blancs : heures de passage.</li>
+          <li><b>Pastilles numérotées</b> : bouées (ambre à poser, rouges posées). <b>Losanges violets</b> : programmations. <b>Bouées jaunes</b> : marques du parcours.</li>
+          <li><b>Hachures rouges</b> : zones interdites du jeu. <b>Trimaran ambre</b> : ton bateau ; le blanc montre où il sera à l'heure du curseur.</li>
+          <li><b>Curseur du temps</b> : fais glisser pour voir le vent et ton bateau dans les heures à venir, ou touche Animer.</li>
+          <li>Touche la carte pour lire le vent et l'heure de passage à cet endroit.</li>
+        </ul>
+      </details>
+      <details><summary>5. Vérifier que le jeu suit la route</summary>
+        <p>Dans l'onglet Route, <b>« Vérifier la projection du jeu »</b> : recopie la position du point +12 h ou +24 h de la projection du jeu. L'appli te dit si tu es en avance ou en retard sur ce que prévoient tes ordres, et s'en sert pour les marges aux bouées.</p>
+        <p>Attention : le vent affiché par le jeu sur un point de sa projection est celui d'aujourd'hui, pas celui de ce moment-là.</p>
+      </details>
+      <details><summary>6. Comparer et choisir une route sûre</summary>
+        <p>Dans l'onglet Course, <b>« Comparer avec l'autre prévision GFS »</b> refait la route avec la prévision suivante (ou précédente). Si les routes se séparent, la prévision est incertaine : <b>« Chercher une route sûre »</b> garde celle qui perd le moins si la prévision se trompe.</p>
+      </details>
+      <details><summary>7. Énergie et manœuvres</summary>
+        <p>Chaque virement, empannage ou changement de voile coûte de l'énergie et ralentit le bateau un moment. Sous 50 %, une manœuvre coûte plus cher. Le profil de l'onglet Route montre ta courbe d'énergie et les manœuvres prévues (lettre rouge si elles tombent sous 50 %).</p>
+      </details>
+      <details><summary>8. Classement et bilan</summary>
+        <p>Dans Résultats, le bilan de la course en cours suit ton temps, ta distance, ta vitesse moyenne et ton classement jour après jour (lu sur les captures ou noté à la main). Les courses finies s'y ajoutent avec ton temps et ta place.</p>
+      </details>
+      <details><summary>9. Si quelque chose cloche</summary>
+        <ul>
+          <li><b>« La position de départ est sur terre »</b> : vérifie les lettres N/S et E/W de ta position. Si ton bateau longe une zone interdite, l'appli part du point de mer le plus proche et te le signale.</li>
+          <li><b>Le jeu tourne avant la bouée</b> : retarde de 30 à 60 min l'ordre qui fait remonter après la bouée, ou refais le calcul plus près de la marque.</li>
+          <li><b>Pas la dernière version</b> : le numéro est en haut à droite. Ferme complètement l'appli et rouvre-la.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
   <section class="tab" id="tab-resultats" hidden>
     <div class="block race">
       <h2>Bilan de la course en cours</h2>
@@ -805,7 +896,17 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
   <button type="button" data-tab="route"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 4.5l11 3.5-11 3.5"/></svg>Route</button>
   <button type="button" data-tab="reglages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Réglages</button>
   <button type="button" data-tab="resultats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11M3 20v-7h6M15 20v-5h6v5M2 20h20"/></svg>Résultats</button>
+  <button type="button" data-tab="aide"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6v.4M12 17.2v.1"/></svg>Aide</button>
 </nav>
+<div id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle" hidden>
+  <div class="ibox">
+    <button type="button" class="iskip" id="introSkip">Passer</button>
+    <div class="ivp" id="introVp"><div class="itrack" id="introTrack"></div></div>
+    <div class="idots" id="introDots" aria-hidden="true"></div>
+    <label class="inever"><input type="checkbox" id="introNever"> Ne pas me montrer au prochain lancement</label>
+    <div class="inav"><button type="button" id="introPrev">Précédent</button><button type="button" class="primary" id="introNext">Suivant</button></div>
+  </div>
+</div>
 
 <script>
 const R_NM = 3440.065, D2R = Math.PI / 180;
@@ -4656,8 +4757,8 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '114';
-const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
+const VERSION = '115';
+const TABS = ['course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
   TABS.forEach(k => { $('#tab-' + k).hidden = k !== name; });
@@ -5437,6 +5538,50 @@ try { renderProgsSaved(); renderExt(); } catch (e) {}
 applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); renderBilan(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
+
+/* ---------- Présentation au premier lancement (et depuis l'onglet Aide) ---------- */
+const INTRO = [
+  { img: 'splash.webp', t: 'Bienvenue sur Routage VR', p: ['Ton routeur pour Virtual Regatta Offshore : il calcule la route la plus rapide avec la même prévision de vent que le jeu, puis te donne les ordres à entrer.'], m: 'Six étapes, une minute. Tout est repris dans l\'onglet Aide.' },
+  { img: 'intro-capture.webp', t: 'Fais le point', p: ['Fais une capture d\'écran du jeu, puis touche « Faire le point avec une capture ». L\'appli lit ta position, ton angle au vent, ta vitesse, ton énergie et ton classement.'], m: 'Tu peux aussi saisir ta position à la main dans Réglages.' },
+  { img: 'empty-route.webp', t: 'Calcule la route', p: ['Touche « Mettre à jour la route » : l\'appli cherche la route la plus rapide jusqu\'à l\'arrivée, en passant les marques et en évitant terres et zones interdites.'], m: 'Refais le calcul à chaque nouvelle prévision, toutes les 6 h : l\'heure est affichée dans l\'onglet Course.' },
+  { img: 'intro-progs.webp', t: 'Programme ton bateau', p: ['L\'onglet Route liste les ordres à entrer dans le jeu : heure, cap ou angle, cadenas, voile. Entre-les, puis touche « J\'ai entré ces programmations dans le jeu ».'], m: 'Près des bouées, l\'appli ajoute une marge si besoin. Vérifie toujours la projection du jeu.' },
+  { img: 'banner.webp', t: 'Lis la carte', p: ['Un globe à faire tourner : vent coloré et animé, zones de vent faible, isobares, zones interdites, bouées numérotées, losanges de programmation et ton trimaran.'], m: 'Fais glisser le curseur du temps pour voir les heures à venir, touche la mer pour lire le vent.' },
+  { img: 'empty-results.webp', t: 'Vérifie et progresse', p: ['Compare la projection du jeu avec la route, compare deux prévisions, cherche une route sûre, et suis ton classement dans Résultats.'], m: 'Bon vent ! L\'onglet Aide reprend tout en détail.' }
+];
+let introI = 0;
+function introRender() {
+  const tr = $('#introTrack'), dots = $('#introDots');
+  if (!tr.children.length) INTRO.forEach((sl, i) => {
+    const d = document.createElement('div'); d.className = 'islide'; d.setAttribute('aria-hidden', i ? 'true' : 'false');
+    const im = document.createElement('img'); im.src = sl.img; im.alt = ''; im.loading = i ? 'lazy' : 'eager'; im.width = 800; im.height = 450;
+    const h = document.createElement('h2'); h.textContent = sl.t; if (!i) h.id = 'introTitle';
+    d.append(im, h); sl.p.forEach(x => { const p = document.createElement('p'); p.textContent = x; d.append(p); });
+    const m = document.createElement('p'); m.className = 'm'; m.textContent = sl.m; d.append(m);
+    tr.append(d); dots.append(document.createElement('i'));
+  });
+  tr.style.transform = 'translateX(' + (-100 * introI) + '%)';
+  [...tr.children].forEach((d, i) => d.setAttribute('aria-hidden', i === introI ? 'false' : 'true'));
+  [...dots.children].forEach((d, i) => d.classList.toggle('on', i === introI));
+  $('#introPrev').disabled = introI === 0;
+  $('#introNext').textContent = introI === INTRO.length - 1 ? 'C\'est parti' : 'Suivant';
+}
+function introOpen(fromHelp) {
+  introI = 0; $('#intro').hidden = false; $('#introNever').checked = !!fromHelp && localStorage.getItem('routage-intro-off') === '1';
+  introRender(); $('#introNext').focus({ preventScroll: true });
+}
+function introClose() {
+  try { localStorage.setItem('routage-intro-off', $('#introNever').checked ? '1' : '0'); } catch (e) {}
+  $('#intro').hidden = true;
+}
+$('#introNext').addEventListener('click', () => { if (introI < INTRO.length - 1) { introI++; introRender(); } else introClose(); });
+$('#introPrev').addEventListener('click', () => { if (introI > 0) { introI--; introRender(); } });
+$('#introSkip').addEventListener('click', introClose);
+$('#introAgain').addEventListener('click', () => introOpen(true));
+document.addEventListener('keydown', e => { if ($('#intro').hidden) return; if (e.key === 'Escape') introClose(); if (e.key === 'ArrowRight') $('#introNext').click(); if (e.key === 'ArrowLeft') $('#introPrev').click(); });
+{ let x0 = null; const vp = $('#introVp');
+  vp.addEventListener('pointerdown', e => { x0 = e.clientX; });
+  vp.addEventListener('pointerup', e => { if (x0 === null) return; const dx = e.clientX - x0; x0 = null; if (dx < -40 && introI < INTRO.length - 1) { introI++; introRender(); } else if (dx > 40 && introI > 0) { introI--; introRender(); } }); }
+try { if (localStorage.getItem('routage-intro-off') !== '1') setTimeout(() => introOpen(false), document.getElementById('splash') ? 1300 : 200); } catch (e) {}
 
 // Écran d'accueil : il s'efface dès que l'appli est prête (au moins 0,7 s pour qu'il ne clignote pas).
 (() => { const sp = document.getElementById('splash'); if (!sp) return; const t0 = performance.now(), go = () => setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }, Math.max(0, 700 - (performance.now() - t0))); if (document.readyState === 'complete') go(); else addEventListener('load', go); setTimeout(() => sp.isConnected && go(), 2500); })();
