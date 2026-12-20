@@ -2347,7 +2347,7 @@ const COURSES = {
       { name: 'Rail Tenerife – Grande Canarie', pts: [[28.67, -15.78], [28.6, -15.67], [27.98, -16.23], [28.06, -16.33]] },
       { name: 'Rail Grande Canarie – Fuerteventura', pts: [[28.37, -15.0], [28.35, -14.81], [27.81, -15.02], [27.86, -15.16]] },
       { name: 'Côte de Mauritanie', pts: [[21.3, -17.27], [21.3, -16.05], [15.8, -16.05], [15.8, -17.27]] },
-      { name: 'Côte du Brésil et des Guyanes', pts: [[11.36, -60.21], [-3.84, -33.47], [-5.14, -35.11], [9.54, -60.59]] }
+      { name: 'Côte du Brésil et des Guyanes', pts: [[11.3947, -60.5028], [-3.8492, -33.8139], [-5.14, -35.45], [9.575, -60.88]] }   // coins relevés dans le jeu le 19 déc.
     ],
     restart: { gate: TCL_FIN, mark: 'fin', aim: { lat: 14.6, lon: -61.068 }, goals: [{ lat: 14.6, lon: -61.068 }], label: 'Fort-de-France', min: 24 } },
   imoca: { title: 'Routage IMOCA Race', name: 'The IMOCA Race', boat: 'imoca', noRecord: true, start: { lat: 47.58, lon: -3.56 }, startName: 'Lorient', from: 'de Lorient', startLine: 'la ligne de Lorient',
@@ -2383,7 +2383,7 @@ const STORE_KEY = COURSE.store;
 const DEFAULT_STATE = { preset: COURSE.defPreset, tlat: '16.5', tlon: '-27', coef: '1.00', pen: '8', dt: '2', cTws: '', cTwa: '', cBs: '', mode: 'start', slat: '', slon: '', simple: true, minleg: '4', nflags: '6', fh: '24', cal: [], log: [], next: '', sailPen: '0', penMode: 'game', penSpeed: '50', energy: '100', ice: '', raceStart: COURSE.raceStart, posed: null, posAt: 0, splits: {}, spd: [] };
 if (!/^gate:/.test(COURSE.defPreset) && COURSE.defPreset.includes('|')) [DEFAULT_STATE.tlat, DEFAULT_STATE.tlon] = COURSE.defPreset.split('|');
 const OUESSANT = COURSE.start;   // point de départ de la course choisie (le nom vient de la première version)
-let START = OUESSANT;
+let START = OUESSANT, startShift = 0;
 let state = loadState(), results = [], selected = 0, tapped = null;
 
 function loadState() {
@@ -3217,13 +3217,21 @@ function makeCfg() {
   const gg = goalGate(), open = gg ? Array.from({ length: 21 }, (_, i) => i / 20).some(f => !isLand(gg.a.lat + (gg.b.lat - gg.a.lat) * f, gg.a.lon + (gg.b.lon - gg.a.lon) * f)) : !isLand(tgt.lat, tgt.lon);
   if (isNaN(tgt.lat) || isNaN(tgt.lon) || !open) { setStatus(gg ? 'La porte est entièrement sur terre ou dans la zone des glaces.' : 'La destination est invalide, sur terre ou dans la zone des glaces.', true); return null; }
   if (racing() && START === OUESSANT) { setStatus('Indique d\'abord la position du bateau, lue dans le jeu.', true); return null; }
-  if (isLand(START.lat, START.lon)) { setStatus('La position de départ est sur terre. Vérifie la latitude et la longitude (O = négatif ou lettre W).', true); return null; }
+  // Bateau collé à une zone interdite : un écart de position ou de tracé peut le placer juste dedans. On part alors du point
+  // de mer le plus proche (moins de 15 Mn), au lieu de refuser le calcul.
+  let start = START; startShift = 0;
+  if (isLand(START.lat, START.lon)) {
+    let best = null;
+    for (let d = 0.5; d <= 15 && !best; d += 0.5) for (let b = 0; b < 360; b += 5) { const q = dest(START.lat, START.lon, b, d); if (!isLand(q[0], q[1])) { const q2 = dest(START.lat, START.lon, b, d + 0.5); best = { lat: q2[0], lon: q2[1] }; startShift = d + 0.5; break; } }
+    if (!best) { setStatus('La position de départ est sur terre. Vérifie la latitude et la longitude (O = négatif ou lettre W).', true); return null; }
+    start = best;
+  }
   if (!inGrid(START.lat, START.lon) || goalPts().some(p => !inGrid(p.lat, p.lon))) { setStatus('Le départ ou la destination sort de la zone de vent chargée. Mets à jour la route pour recharger le vent.', true); return null; }
   if (isNaN(coef) || coef <= 0 || isNaN(penalty) || penalty < 0) { setStatus('Vérifie le coefficient et la perte par manœuvre.', true); return null; }
   const ml = num(state.minleg);
   const sp = num(state.sailPen);
   calcCoef();
-  return { coefBands, start: START, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef, penalty, minLeg: isNaN(ml) || ml < 0 ? 0 : ml, sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
+  return { coefBands, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef, penalty, minLeg: isNaN(ml) || ml < 0 ? 0 : ml, sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
 }
 // La porte « Puis » trop loin pour la prévision : on refait le calcul jusqu'à la première porte seulement.
 function firstOnly(cfg) {
@@ -3297,7 +3305,7 @@ async function run() {
     }
     const bi = bestIndex();
     if (bi < 0) { setStatus('Aucune route trouvée. Vérifie le départ et la destination' + (Math.abs(+state.coef - 1) > 0.2 ? ', et le coefficient de polaire (' + state.coef + ') dans Réglages' : '') + '.', true); setResultsVisible(false); return; }
-    selected = bi; setStatus(adv + (short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.'));
+    selected = bi; setStatus(adv + (short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.') + (startShift ? ' Ton bateau est noté dans la zone interdite : la route part du point de mer le plus proche, à ' + String(startShift).replace('.', ',') + ' Mn. Vérifie ta position dans le jeu.' : ''));
     setResultsVisible(true); renderResults();
   } finally { btn.disabled = false; }
 }
@@ -4616,7 +4624,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '112';
+const VERSION = '113';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
