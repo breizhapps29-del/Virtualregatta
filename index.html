@@ -7,9 +7,9 @@
 <script>try{if(localStorage.getItem('routage-theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
 <title>Routage Jules Verne</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="favicon-32.png" sizes="32x32">
-<link rel="icon" href="icon-192.png" sizes="192x192">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="favicon-32.png?v=2" sizes="32x32">
+<link rel="icon" href="icon-192.png?v=2" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
 <link rel="preload" href="banner.webp" as="image">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap">
@@ -356,7 +356,7 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 .itrack{display:flex;transition:transform .35s cubic-bezier(.3,.7,.3,1)}
 @media (prefers-reduced-motion:reduce){.itrack{transition:none}}
 .islide{flex:0 0 100%;min-width:0;padding:6px 4px 2px}
-.islide img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:14px;display:block;background:#0F2130}
+.islide img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:14px;display:block;background:#0F2130}
 .islide h2{font-size:1.55rem;margin:14px 0 6px}
 .islide p{margin:0 0 8px;color:var(--fg);line-height:1.45}
 .islide p.m{color:var(--muted);font-size:.92rem}
@@ -399,11 +399,11 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 <script src="geo/geo.js"></script>
 </head>
 <body>
-<div id="splash" aria-hidden="true"><video id="splashVid" muted playsinline autoplay preload="auto" poster="intro-poster.webp" src="intro.mp4"></video><i class="sprog"></i><div class="splt"><img src="logo-128.png" alt="" width="44" height="44"><div><b>Routage VR</b><span>Routeur pour Virtual Regatta Offshore</span></div></div></div>
+<div id="splash" aria-hidden="true"><video id="splashVid" muted playsinline autoplay preload="auto" poster="intro-poster.webp" src="intro.mp4"></video><i class="sprog"></i><div class="splt"><img src="logo-128.png?v=2" alt="" width="44" height="44"><div><b>Routage VR</b><span>Routeur pour Virtual Regatta Offshore</span></div></div></div>
 <script>try { if (sessionStorage.getItem('vr-splash')) document.getElementById('splash').remove(); else sessionStorage.setItem('vr-splash', '1'); } catch (e) {}</script>
 <div class="page">
   <header class="top hero">
-    <img class="logo" src="logo-128.png" alt="" width="52" height="52">
+    <img class="logo" src="logo-128.png?v=2" alt="" width="52" height="52">
     <div class="ttl"><h1>Routage Jules Verne</h1><span class="sub" id="heroSub">Virtual Regatta Offshore</span></div>
     <span class="ver" id="ver"></span>
     <button type="button" class="helpbtn" data-tab="aide" aria-label="Aide"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6v.4M12 17.2v.1"/></svg></button>
@@ -4872,7 +4872,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '122';
+const VERSION = '123';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5746,7 +5746,7 @@ restoreSession();
 
 /* ---------- Présentation au premier lancement (et depuis l'onglet Aide) ---------- */
 const INTRO = [
-  { img: 'splash.webp', t: 'Bienvenue sur Routage VR', p: ['Ton routeur pour Virtual Regatta Offshore : il calcule la route la plus rapide avec la même prévision de vent que le jeu, puis te donne les ordres à entrer.'], m: 'Six étapes, une minute. Tout est repris dans l\'Aide (bouton ? en haut).' },
+  { img: 'intro-welcome.webp', t: 'Bienvenue sur Routage VR', p: ['Ton routeur pour Virtual Regatta Offshore : il calcule la route la plus rapide avec la même prévision de vent que le jeu, puis te donne les ordres à entrer.'], m: 'Six étapes, une minute. Tout est repris dans l\'Aide (bouton ? en haut).' },
   { img: 'intro-capture.webp', t: 'Fais le point', p: ['Fais une capture d\'écran du jeu, puis touche « Faire le point avec une capture ». L\'appli lit ta position, ton angle au vent, ta vitesse, ton énergie et ton classement.'], m: 'Tu peux aussi saisir ta position à la main dans Réglages.' },
   { img: 'empty-route.webp', t: 'Calcule la route', p: ['Touche « Mettre à jour la route » : l\'appli cherche la route la plus rapide jusqu\'à l\'arrivée, en passant les marques et en évitant terres et zones interdites.'], m: 'Refais le calcul à chaque nouvelle prévision, toutes les 6 h : l\'heure est affichée dans l\'onglet Bord.' },
   { img: 'intro-progs.webp', t: 'Programme ton bateau', p: ['L\'onglet Route liste les ordres à entrer dans le jeu : heure, cap ou angle, cadenas, voile. Entre-les, puis touche « J\'ai entré ces programmations dans le jeu ».'], m: 'Près des bouées, l\'appli ajoute une marge si besoin. Vérifie toujours la projection du jeu.' },
