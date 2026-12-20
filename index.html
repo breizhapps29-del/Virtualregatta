@@ -239,6 +239,7 @@ details > * + *{margin-top:12px}
 .verdict svg{width:28px;height:28px;flex:none;fill:none;stroke:var(--muted);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .verdict .vt{font-family:var(--font-display);font-weight:700;font-size:1.5rem;line-height:1.1}
 .verdict .vs{font-size:.86rem;color:var(--soft);margin-top:2px}
+.verdict .vbtn{margin-top:8px;min-height:36px;padding:6px 14px}.maphud.drift{border-color:var(--chg-line);background:var(--chg-bg);color:var(--chg-fg)}.maphud.drift b{color:var(--chg-fg)}
 .verdict.ok{background:var(--ok-bg);border-color:var(--ok-line)}.verdict.ok svg{stroke:var(--stbd)}.verdict.ok .vt{color:var(--ok-fg)}
 .verdict.chg{background:var(--chg-bg);border-color:var(--chg-line)}.verdict.chg svg{stroke:var(--accent)}.verdict.chg .vt{color:var(--chg-fg)}
 .bcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -455,6 +456,8 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
         </div>
       </div>
 
+      <div class="verdict chg" id="dDrift" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c4-1 6-5 8-9s5-6 8-6M15 14l3 3 3-3"></path></svg><div><div class="vt" id="dDriftT">Hors route</div><div class="vs" id="dDriftS"></div><button type="button" class="mini vbtn" id="dDriftGo">Recalculer la route</button></div></div>
+      <div class="verdict" id="dAuto" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"></path></svg><div><div class="vt" id="dAutoT">Nouvelle prévision</div><div class="vs" id="dAutoS"></div><button type="button" class="mini vbtn" id="dAutoOk">Vu</button></div></div>
       <div class="verdict" id="dVerdict"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="dVerdictIco" d="M4 12.5l5 5L20 6.5"></path></svg><div><div class="vt" id="dVerdictT">Pas encore de route</div><div class="vs" id="dVerdictS">Fais le point avec une capture du jeu.</div></div></div>
       <div class="verdict chg" id="dSailWarn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.5"></path></svg><div><div class="vt">Coupe la voile auto</div><div class="vs" id="dSailWarnS"></div></div></div>
 
@@ -496,6 +499,7 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
           <input type="file" id="shotFile" accept="image/*" multiple hidden>
           <p class="hint">Vue 3D : position, force du vent. Vue carte : cap et énergie, d'où la direction du vent. Tu peux choisir les deux captures d'un coup.</p>
           <label class="chk"><input type="checkbox" id="shotGo" checked> Mettre à jour la route juste après la lecture</label>
+          <label class="chk"><input type="checkbox" id="autoRun" checked> Recalculer seul quand une nouvelle prévision sort (appli ouverte)</label>
           <p class="status" id="shotMsg"></p>
         </div>
         <label class="f race"><span>Position lue dans le jeu</span><input id="spos" inputmode="text" autocomplete="off" placeholder="48°N 31'46&quot; - 005°W 10'18&quot;"></label>
@@ -595,6 +599,7 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
       </div>
     </div>
     <div class="maphud" id="mapHud" hidden></div>
+    <div class="maphud drift" id="mapDrift" hidden></div>
     <div class="mapwrap">
       <canvas id="map" aria-label="Carte du vent et de la route"></canvas>
       <canvas id="flow" aria-hidden="true"></canvas>
@@ -2687,7 +2692,7 @@ function applyIce() {
   if (el) el.textContent = pts.length + ' points lus.' + (bad.length ? ' Ligne' + (bad.length > 1 ? 's' : '') + ' illisible' + (bad.length > 1 ? 's' : '') + ' ignorée' + (bad.length > 1 ? 's' : '') + ' : ' + bad.join(', ') + '.' : '');
 }
 $('#mode').addEventListener('change', () => { readSettings(); results = []; setResultsVisible(false); dropRoute(); pv = null; updateDash(); drawMap(); });
-['slat', 'slon'].forEach(id => $('#' + id).addEventListener('input', () => { state.posAt = Date.now(); readSettings(); updateDash(); logPos(); drawMap(); }));
+['slat', 'slon'].forEach(id => $('#' + id).addEventListener('input', () => { state.posAt = Date.now(); state.posEst = false; readSettings(); updateDash(); logPos(); drawMap(); }));
 // Lit une position complète : format du jeu (48°N 31'46" - 005°W 10'18"), « 43 25 N 14 54 W », ou décimal « 43.4 -14.9 ».
 function parsePos(str) {
   const s = String(str).trim().toUpperCase(); if (!s) return null;
@@ -2714,7 +2719,7 @@ $('#spos').addEventListener('input', () => {
   if (!p) { msg.classList.add('err'); msg.textContent = 'Je ne comprends pas encore cette position. Exemple : 48°N 31\'46" - 005°W 10\'18"'; return; }
   msg.classList.remove('err');
   msg.textContent = 'Compris : ' + fmtDMS(p.lat, 'N', 'S') + ', ' + fmtDMS(p.lon, 'E', 'O') + (isLand(p.lat, p.lon) ? ' — ce point est sur terre, vérifie les lettres N/S et E/W.' : '');
-  $('#slat').value = p.lat.toFixed(4); $('#slon').value = p.lon.toFixed(4); state.posAt = Date.now(); readSettings(); pv = null; updateDash(); logPos(); drawMap();
+  $('#slat').value = p.lat.toFixed(4); $('#slon').value = p.lon.toFixed(4); state.posAt = Date.now(); state.posEst = false; readSettings(); pv = null; updateDash(); logPos(); drawMap();
 });
 
 /* ---------- Lecture d'une capture du jeu ---------- */
@@ -2870,7 +2875,7 @@ $('#shotFile').addEventListener('change', async ev => {
       $('#spos').value = fmtDMS(got.pos.lat, 'N', 'S') + ', ' + fmtDMS(got.pos.lon, 'E', 'O');
       const keep = JSON.stringify(state.log || []);
       $('#spos').dispatchEvent(new Event('input'));
-      state.log = JSON.parse(keep); state.posAt = at; readSettings(); updateDash(); logPos();
+      state.log = JSON.parse(keep); state.posAt = at; state.posEst = false; readSettings(); updateDash(); logPos();
       done.push('position ' + fmtDMS(got.pos.lat, 'N', 'S') + ' ' + fmtDMS(got.pos.lon, 'E', 'O') + (isLand(got.pos.lat, got.pos.lon) ? ' (sur terre ?)' : ''));
     }
     if (got.twd != null) { $('#qDir').value = Math.round(got.twd); $('#qSpd').value = got.wTws; done.push('vent du ' + Math.round(got.twd) + '° à ' + String(got.wTws).replace('.', ',') + ' nds'); }
@@ -2879,8 +2884,10 @@ $('#shotFile').addEventListener('change', async ev => {
     if (got.rank != null) { addRank(got.rank, null, at); done.push(got.rank.toLocaleString('fr-FR') + 'e au classement'); }
     if (!done.length) { msg.classList.add('err'); msg.textContent = 'Rien de lisible sur cette capture. Prends la vue 3D ou la carte en entier, sans recadrer.'; return; }
     if (got.spd) showSpeed();
-    const readTxt = 'Lu à ' + hourFmt.format(new Date(at)) + ' : ' + done.join(', ') + '.' + (got.spd ? ' Relevé de vitesse ajouté au calage (' + state.spd.filter(e => !e.out).length + ' en tout, coefficient ' + state.coef.replace('.', ',') + ').' : '');
+    let readTxt = 'Lu à ' + hourFmt.format(new Date(at)) + ' : ' + done.join(', ') + '.' + (got.spd ? ' Relevé de vitesse ajouté au calage (' + state.spd.filter(e => !e.out).length + ' en tout, coefficient ' + state.coef.replace('.', ',') + ').' : '');
     state.inst = { at, bs: got.bs, tws: got.wTws != null ? got.wTws : got.tws, twd: got.twd, twa: got.twa, energy: got.energy }; saveState(); updateDash();
+    const dr0 = got.pos ? routeDrift() : null;
+    if (dr0 && dr0.alert) readTxt += ' ' + driftText(dr0);
     const go = got.pos && $('#shotGo').checked;
     say(readTxt + (go ? ' Mise à jour de la route…' : ' Vérifie avec le jeu avant de calculer.') + (got.pos ? '' : ' Pas de position : ajoute une capture de la vue 3D.') + (got.twd == null && got.tws != null ? ' Pour la direction du vent, ajoute une capture de la carte.' : ''));
     if (go) {
@@ -3143,7 +3150,7 @@ $('#btnTapStart').addEventListener('click', () => {
   if (!tapped) { $('#readout').textContent = 'Touche d\'abord la mer sur la carte, à la position du bateau.'; return; }
   $('#slat').value = tapped.lat.toFixed(4); $('#slon').value = tapped.lon.toFixed(4);
   $('#spos').value = fmtDM(tapped.lat, 'N', 'S') + ', ' + fmtDM(tapped.lon, 'E', 'O'); $('#sposMsg').textContent = '';
-  state.posAt = Date.now(); readSettings(); pv = null; updateDash(); logPos(); showTab('course'); setStatus('Position du bateau enregistrée. Mets à jour la route.');
+  state.posAt = Date.now(); state.posEst = false; readSettings(); pv = null; updateDash(); logPos(); showTab('course'); setStatus('Position du bateau enregistrée. Mets à jour la route.');
 });
 
 // La liste « Puis » reprend les portes de la liste des destinations.
@@ -3253,6 +3260,35 @@ async function pollRun() {
   const r = await fetchRun(); if (!r) return;
   const was = newerRun(); latestRun = r;
   if (newerRun() !== was) { updateRunNote(); updateDash(); }
+  if (newerRun() && state.autoRun !== false && state.autoDone !== latestRun && !refreshing && racing() && START !== OUESSANT && results[selected] && results[selected].ok) autoRecalc();
+}
+// Nouvelle prévision : l'appli refait la route seule, puis résume ce qui change (arrivée, première programmation différente).
+async function autoRecalc() {
+  const old = results[selected], run0 = latestRun; state.autoDone = run0;
+  const now = Date.now(), t0 = nowT(), oldArr = atT(old.arrT).getTime(), oldS = [];
+  for (let k = 0; k <= 144; k++) { const b = boatAt(old, t0 + k / 6); if (!b) break; oldS.push({ ms: atT(t0 + k / 6).getTime(), hdg: b.s.hdg, twa: b.s.twa }); }
+  // Dernier point vieux de plus de 30 min : on part de la position prévue par l'ancienne route.
+  let est = false;
+  if (now - (state.posAt || 0) > 30 * 60e3 && !(routeDrift() || {}).alert) {
+    const b = boatAt(old, t0);
+    if (b) { $('#slat').value = b.lat.toFixed(4); $('#slon').value = wrapLon(b.lon).toFixed(4); $('#spos').value = fmtDMS(b.lat, 'N', 'S') + ', ' + fmtDMS(wrapLon(b.lon), 'E', 'O'); $('#sposMsg').textContent = 'Position estimée sur la route pour le recalcul automatique.';
+      state.posAt = now; state.posEst = true; readSettings(); est = true; }
+  }
+  const title = 'Nouvelle prévision GFS de ' + utcH(run0);
+  state.autoMsg = { at: now, title, txt: 'Recalcul de la route en cours…', busy: true }; saveState(); updateDash();
+  await refreshAll();
+  const r = results[selected];
+  if (!r || !r.ok || !grid || gfsRun < run0) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + $('#status').textContent + '). Touche « Mettre à jour la route ».', chg: true }; saveState(); updateDash(); return; }
+  const arr = atT(r.arrT).getTime(), dA = (arr - oldArr) / 3600e3;
+  let div = null;
+  for (const o of oldS) { const b = boatAt(r, (o.ms - grid.t0) / 3600e3); if (!b) break; const dh = Math.abs(((b.s.hdg - o.hdg + 540) % 360) - 180); if (dh > 10 || Math.sign(b.s.twa) !== Math.sign(o.twa)) { div = { ms: o.ms, from: o.hdg, to: b.s.hdg }; break; } }
+  const parts = ['Route recalculée à ' + hourFmt.format(new Date()) + '.'];
+  parts.push('Arrivée ' + clockFmt.format(new Date(arr)) + (Math.abs(dA) < 1 / 12 ? ', comme avant.' : ' (' + (dA < 0 ? '−' : '+') + fmtShort(dA) + ').'));
+  if (!div) parts.push('Rien ne change sur les 24 prochaines heures : garde tes programmations.');
+  else parts.push((div.ms <= Date.now() + 10 * 60e3 ? 'La route change dès maintenant' : 'Rien ne change avant ' + hourFmt.format(new Date(div.ms)) + ', puis la route change') + ' : cap ' + Math.round(div.from) + '° → ' + Math.round(div.to) + '°. Revois tes programmations dans l\'onglet Route.');
+  if (r.change) parts.push('Tes bouées enregistrées ne sont plus les meilleures.');
+  if (est) parts.push('Position estimée sur l\'ancienne route : fais le point avec une capture pour affiner.');
+  state.autoMsg = { at: now, title, txt: parts.join(' '), chg: !!(r.change || (div && div.ms < Date.now() + 12 * 3600e3)) }; saveState(); updateDash();
 }
 setInterval(pollRun, 15 * 60e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollRun(); });
@@ -3345,6 +3381,10 @@ async function refreshAll() {
   } finally { refreshing = false; btn.disabled = false; }
 }
 $('#btnGo').addEventListener('click', refreshAll);
+$('#dDriftGo').addEventListener('click', refreshAll);
+$('#dAutoOk').addEventListener('click', () => { if (state.autoMsg) state.autoMsg.seen = true; saveState(); updateDash(); });
+$('#autoRun').checked = state.autoRun !== false;
+$('#autoRun').addEventListener('change', e => { state.autoRun = e.target.checked; saveState(); if (e.target.checked) pollRun(); });
 
 $('#btnRun').addEventListener('click', run);
 // Énergie du skipper saisie avec la position (le cercle en haut à gauche dans le jeu) ; 100 % avant le départ.
@@ -4597,6 +4637,8 @@ function drawMap() {
     const bb = document.createElement('b'); bb.textContent = 'Prochaine programmation vers ' + hourFmt.format(new Date(o.ms));
     hud.append(bb, document.createTextNode(orderText(o) + ', ' + o.sail + ' (dans ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + String(mins % 60).padStart(2, '0') : mins + ' min') + ')'));
   } else hud.hidden = true;
+  { const d = routeDrift(), md = $('#mapDrift'); md.hidden = !(d && d.alert);
+    if (d && d.alert) { md.innerHTML = ''; const b = document.createElement('b'); b.textContent = 'Hors route : recalcule'; md.append(b, document.createTextNode(driftText(d))); } }
   // Étiquettes, dans l'ordre d'importance : bateau, numéros de bouées, heures sur la route
   flagsDrawn.forEach(([x, y]) => taken.push({ x0: x - 11, y0: y - 30, x1: x + 11, y1: y + 4 }));
   startLabel();
@@ -4810,7 +4852,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '120';
+const VERSION = '121';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4885,6 +4927,26 @@ function posedCmp() {
   const c = comparePlan({ pts }, START.lat, START.lon, at);
   c.rough = rough;
   return c.over ? null : c;
+}
+// Écart du bateau à la route qu'il suit, à la dernière position saisie : la route de ses programmations ou bouées
+// enregistrées, sinon la route affichée si elle a été calculée depuis une position plus ancienne.
+const DRIFT_NM = 3, DRIFT_H = 1 / 3;
+function routeDrift() {
+  if (!racing() || START === OUESSANT || !state.posAt || state.posEst) return null;
+  const at = state.posAt, r = results[selected] && results[selected].ok && grid ? results[selected] : null;
+  let c = posedCmp(), src = c ? (state.posed && state.posed.flags && state.posed.flags.length ? 'la route de tes bouées' : 'la route de tes programmations') : null, made = null;
+  if (!c && r) {
+    const dep = atT(r.depT).getTime();
+    if (dep < at - 15 * 60e3) { const k = comparePlan({ pts: routePts(r) }, START.lat, START.lon, at); if (!k.over) { c = k; src = 'la route calculée à ' + hourFmt.format(new Date(dep)); made = dep; } }
+  }
+  if (!c) return null;
+  return { off: c.off, lead: c.lead, left: c.left, rough: c.rough, src, made, at, alert: c.off > DRIFT_NM || Math.abs(c.lead) >= DRIFT_H };
+}
+const fmtShort = h => { const m = Math.round(Math.abs(h) * 60); return m < 60 ? m + ' min' : fmtDur(Math.abs(h)); };
+function driftText(d) {
+  const side = d.off < 0.5 ? 'sur ' + d.src : (d.off < 10 ? d.off.toFixed(1).replace('.', ',') : Math.round(d.off)) + ' Mn ' + (d.left ? 'à gauche' : 'à droite') + ' de ' + d.src;
+  const time = Math.abs(d.lead) < 1 / 12 ? 'à l\'heure' : 'avec ' + fmtShort(d.lead) + (d.lead > 0 ? ' d\'avance' : ' de retard');
+  return 'À ' + hourFmt.format(new Date(d.at)) + ', tu es ' + side + ', ' + time + '.';
 }
 // Bouées posées que le bateau n'a pas encore passées, d'après sa position sur la trace prévue.
 function posedAhead() {
@@ -5372,6 +5434,16 @@ function updateBridge(pc) {
   $('#dialArrow').style.opacity = tw ? 1 : 0.25;
   $('#dialTxt').textContent = tw ? tw.deg + '° ' + tw.side : '—'; $('#dialTxt').dataset.side = tw ? tw.side : '';
   $('#dial').setAttribute('aria-label', tw ? 'Vent à ' + tw.deg + ' degrés ' + tw.side : 'Angle du vent inconnu');
+  // Hors route : écart à la route suivie au dernier point
+  { const d = routeDrift(), el = $('#dDrift'); el.hidden = !(d && d.alert);
+    if (d && d.alert) { $('#dDriftT').textContent = d.off > DRIFT_NM ? 'Hors route : recalcule' : (d.lead > 0 ? 'En avance' : 'En retard') + ' sur ta route : recalcule';
+      const fresh = r && d.made === null && atT(r.depT).getTime() >= d.at - 15 * 60e3;
+      if (fresh) $('#dDriftT').textContent = 'Hors route : reprogramme';
+      $('#dDriftS').textContent = driftText(d) + (fresh ? ' La route vient d\'être recalculée depuis ta position : recopie ses programmations dans le jeu, puis enregistre-les.' : ' Les prochaines programmations ne tombent plus au bon endroit : refais le calcul depuis ta position.');
+      $('#dDriftGo').hidden = fresh; } }
+  // Recalcul automatique après une nouvelle prévision
+  { const A = state.autoMsg, el = $('#dAuto'), show = A && now - A.at < 8 * 3600e3 && !A.seen; el.hidden = !show;
+    if (show) { el.classList.toggle('chg', !!A.chg); el.classList.toggle('ok', !A.chg && !A.busy); $('#dAutoT').textContent = A.title; $('#dAutoS').textContent = A.txt; $('#dAutoOk').hidden = !!A.busy; } }
   // Verdict
   const V = $('#dVerdict'), vt = $('#dVerdictT'), vs = $('#dVerdictS'), ico = $('#dVerdictIco'), eta = posedEta();
   V.classList.remove('ok', 'chg');
