@@ -483,6 +483,8 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
       <div class="bcards">
         <div class="bcard"><div class="blab" id="dPlanLab">Sur le plan</div><div class="bcv" id="dPlan">—</div><div class="bcs" id="dPlanSub"></div></div>
         <div class="bcard"><div class="blab">Bouées posées</div><div class="bcv" id="dFlags">—</div><div class="bcs" id="dFlagsSub"></div></div>
+        <div class="bcard"><div class="blab">Vitesse réelle / prévue</div><div class="bcv" id="dPace">—</div><div class="bcs" id="dPaceSub"></div></div>
+        <div class="bcard"><div class="blab">Cap du jeu</div><div class="bcv" id="dHdg">—</div><div class="bcs" id="dHdgSub"></div></div>
       </div>
     </div>
 
@@ -790,6 +792,11 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
           <label class="f manual"><span>Perte par changement de voile (min)</span><input id="sailPen" inputmode="decimal"></label>
         </div>
         <p class="hint" id="penHint"></p>
+        <label class="f"><span>Style de route</span>
+          <select id="routeStyle"><option value="normal">Le plus rapide</option><option value="eco">Peu de manœuvres (garde l'énergie)</option></select></label>
+        <p class="hint" id="styleHint"></p>
+        <label class="chk"><input type="checkbox" id="paceAuto" checked> Corriger la vitesse d'après ma progression réelle (mesurée à chaque point)</label>
+        <p class="hint" id="paceHint"></p>
         <fieldset class="opts">
           <legend>Affichage</legend>
           <label class="chk"><input type="checkbox" id="lightTheme"> Thème de jour (clair), pour le plein soleil</label>
@@ -1998,14 +2005,14 @@ function lerpTab(T, x) {
 }
 // Coût des manœuvres faites au début d'un pas : heures de route perdues, et énergie restante (0 à 1).
 function manoeuvre(cfg, tws, E, tack, sail, twa) {
-  if (!cfg.game) return { pen: (tack ? (cfg.penalty || 0) / 60 : 0) + (sail ? (cfg.sailPen || 0) / 60 : 0), E };
+  if (!cfg.game) return { pen: ((tack ? (cfg.penalty || 0) / 60 : 0) + (sail ? (cfg.sailPen || 0) / 60 : 0)) * (cfg.manK || 1), E };
   let pen = 0;
   const tk = GAME.gybe && twa != null && Math.abs(twa) > 90 ? 'gybe' : 'tack';
   for (const [on, k] of [[tack, tk], [sail, 'sail']]) if (on) {
     pen += lerpTab(GAME[k].dur, tws) * (cfg.game.solo ? GAME.solo[k] || 1 : 1) * (1 + 3 * (1 - E)) / 3600 * (1 - cfg.game.keep);
     E = Math.max(0, E - lerpTab(GAME[k].cost, tws) / 100);
   }
-  return { pen, E };
+  return { pen: pen * (cfg.manK || 1), E };
 }
 const recover = (E, tws, h) => Math.min(1, E + h * 60 / lerpTab(GAME.rec, tws) / 100);
 // Routage par isochrones. t = heures depuis la référence du vent. La destination est un point (cfg.tgt) ou une porte (cfg.gate).
@@ -2885,9 +2892,10 @@ $('#shotFile').addEventListener('change', async ev => {
     if (!done.length) { msg.classList.add('err'); msg.textContent = 'Rien de lisible sur cette capture. Prends la vue 3D ou la carte en entier, sans recadrer.'; return; }
     if (got.spd) showSpeed();
     let readTxt = 'Lu à ' + hourFmt.format(new Date(at)) + ' : ' + done.join(', ') + '.' + (got.spd ? ' Relevé de vitesse ajouté au calage (' + state.spd.filter(e => !e.out).length + ' en tout, coefficient ' + state.coef.replace('.', ',') + ').' : '');
-    state.inst = { at, bs: got.bs, tws: got.wTws != null ? got.wTws : got.tws, twd: got.twd, twa: got.twa, energy: got.energy }; saveState(); updateDash();
+    state.inst = { at, bs: got.bs, tws: got.wTws != null ? got.wTws : got.tws, twd: got.twd, twa: got.twa, energy: got.energy, hdg: got.hdg != null ? got.hdg : null }; saveState(); updateDash();
     const dr0 = got.pos ? routeDrift() : null;
     if (dr0 && dr0.alert) readTxt += ' ' + driftText(dr0);
+    if (got.hdg != null) { const ph = plannedHdg(); if (ph && Math.abs(((got.hdg - ph.hdg + 540) % 360) - 180) > 8) readTxt += ' Cap du jeu ' + got.hdg + '°, ' + ph.src + ' prévoi' + (ph.src === 'la route' ? 't' : 'ent') + ' ' + Math.round(ph.hdg) + '° ici : vérifie ta programmation.'; }
     const go = got.pos && $('#shotGo').checked;
     say(readTxt + (go ? ' Mise à jour de la route…' : ' Vérifie avec le jeu avant de calculer.') + (got.pos ? '' : ' Pas de position : ajoute une capture de la vue 3D.') + (got.twd == null && got.tws != null ? ' Pour la direction du vent, ajoute une capture de la carte.' : ''));
     if (go) {
@@ -3384,6 +3392,15 @@ $('#btnGo').addEventListener('click', refreshAll);
 $('#dDriftGo').addEventListener('click', refreshAll);
 $('#dAutoOk').addEventListener('click', () => { if (state.autoMsg) state.autoMsg.seen = true; saveState(); updateDash(); });
 $('#autoRun').checked = state.autoRun !== false;
+$('#routeStyle').value = state.routeStyle === 'eco' ? 'eco' : 'normal';
+$('#paceAuto').checked = state.paceAuto !== false;
+function showStyle() {
+  $('#styleHint').textContent = state.routeStyle === 'eco' ? 'Chaque virement, empannage ou changement de voile compte ' + String(ECO_MAN).replace('.', ',') + ' fois son temps, et un bord dure au moins ' + ECO_LEG + ' h. La route fait moins de manœuvres et garde ton énergie ; l\'heure d\'arrivée affichée est un peu pessimiste.' : 'La route la plus rapide, avec le coût réel des manœuvres.';
+  const PL = (state.pace || []).filter(e => Date.now() - e.at < 4 * 86400e3);
+  $('#paceHint').textContent = PL.length ? 'Progression mesurée : ' + PL.map(e => pctTxt(e.p)).join(', ') + '. Facteur appliqué au prochain calcul : ' + pctTxt(paceK()) + ' (borné à ±10 %).' : 'Aucune mesure pour l\'instant : fais le point une heure ou plus après un calcul.';
+}
+$('#routeStyle').addEventListener('change', e => { state.routeStyle = e.target.value; saveState(); showStyle(); });
+$('#paceAuto').addEventListener('change', e => { state.paceAuto = e.target.checked; saveState(); showStyle(); updateDash(); });
 $('#autoRun').addEventListener('change', e => { state.autoRun = e.target.checked; saveState(); if (e.target.checked) pollRun(); });
 
 $('#btnRun').addEventListener('click', run);
@@ -3440,7 +3457,8 @@ function makeCfg() {
   const ml = num(state.minleg);
   const sp = num(state.sailPen);
   calcCoef();
-  return { coefBands, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef, penalty, minLeg: isNaN(ml) || ml < 0 ? 0 : ml, sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
+  const K = racing() ? paceK() : 1, eco = state.routeStyle === 'eco';
+  return { coefBands: coefBands && coefBands.map(b => ({ ...b, k: b.k * K })), paceK: K, manK: eco ? ECO_MAN : 1, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef: coef * K, penalty, minLeg: Math.max(isNaN(ml) || ml < 0 ? 0 : ml, eco ? ECO_LEG : 0), sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
 }
 // La porte « Puis » trop loin pour la prévision : on refait le calcul jusqu'à la première porte seulement.
 function firstOnly(cfg) {
@@ -3452,7 +3470,7 @@ async function runList(cfg, times, label) {
   for (let i = 0; i < times.length; i++) {
     setStatus(label + ' ' + (i + 1) + ' / ' + times.length + '…');
     await new Promise(r => setTimeout(r, 20));
-    results.push(computeRoute(cfg, windGrid, times[i]));
+    results.push(Object.assign(computeRoute(cfg, windGrid, times[i]), { paceK: cfg.paceK || 1 }));
   }
   results.sort((a, b) => a.depT - b.depT);
 }
@@ -3488,6 +3506,7 @@ async function run() {
           const thr = Math.max(0.25, Math.min(0.75, 0.004 * (kept.arrT - base)));
           // Bouées qui obligent à serrer le vent bien en dessous de l'angle optimal : on conseille de changer, même si le calcul ne voit pas de gros gain.
           const pinch = pinchTime(kept), pin = pinch >= 0.25;
+          kept.paceK = cfg.paceK || 1;
           if (gain < thr && !short && !pin) { kept.keep = { gain, n: left.length, min: thr }; results = [kept]; }
           else opt.change = { gain: Math.max(gain, 0), n: left.length, cover: short ? aw : 0, min: thr, pinch: pin ? pinch : 0, pinchA: pin ? pinchAng(kept) : 0, best: pin ? bestUpAngle(kept.steps[0].tws) : 0 };
         }
@@ -4693,7 +4712,8 @@ function drawMap() {
     const gl = c.createRadialGradient(sx, sy, 4, sx, sy, 26); gl.addColorStop(0, 'rgba(242,180,65,0.45)'); gl.addColorStop(1, 'rgba(242,180,65,0)');
     c.fillStyle = gl; c.beginPath(); c.arc(sx, sy, 26, 0, 7); c.fill();
   }
-  if (showRoute && START !== OUESSANT) boat(sx, sy, scrAng(START.lat, START.lon, startHdg(r)), col('--accent'), 15);
+  const ch = START !== OUESSANT ? capHdg() : null;
+  if (START !== OUESSANT && (showRoute || ch != null)) boat(sx, sy, scrAng(START.lat, START.lon, ch != null ? ch : startHdg(r)), col('--accent'), 15);
   else { c.fillStyle = col('--accent'); c.strokeStyle = halo; c.lineWidth = 2; c.beginPath(); c.arc(sx, sy, 6, 0, 7); c.stroke(); c.fill(); }
   if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, scrAng(b.lat, b.lon, b.s.hdg), ink, 13); } }
   // Bateau de la route importée, à l'heure du curseur (turquoise), pour voir qui est devant.
@@ -4852,7 +4872,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '121';
+const VERSION = '122';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4947,6 +4967,51 @@ function driftText(d) {
   const side = d.off < 0.5 ? 'sur ' + d.src : (d.off < 10 ? d.off.toFixed(1).replace('.', ',') : Math.round(d.off)) + ' Mn ' + (d.left ? 'à gauche' : 'à droite') + ' de ' + d.src;
   const time = Math.abs(d.lead) < 1 / 12 ? 'à l\'heure' : 'avec ' + fmtShort(d.lead) + (d.lead > 0 ? ' d\'avance' : ' de retard');
   return 'À ' + hourFmt.format(new Date(d.at)) + ', tu es ' + side + ', ' + time + '.';
+}
+// Style « peu de manœuvres » : chaque manœuvre compte deux fois et demie son temps, et un bord dure au moins 3 h.
+const ECO_MAN = 2.5, ECO_LEG = 3;
+// Progression réelle : à chaque point, on compare le chemin fait depuis le calcul de la route à celui qu'elle prévoyait.
+// Rapport > 1 : le bateau avance plus vite que prévu. Le facteur appliqué au calcul est la médiane des derniers rapports.
+function measurePace() {
+  const r = results[selected]; if (!racing() || !r || !r.ok || !grid || state.posEst || START === OUESSANT) return;
+  const at = state.posAt || Date.now(), dep = atT(r.depT).getTime(), el = (at - dep) / 3600e3;
+  if (el < 1 || el > 12) return;
+  const c = comparePlan({ pts: routePts(r) }, START.lat, START.lon, at); if (c.over || c.off > 15) return;
+  const p = (el + c.lead) / el; if (p < 0.8 || p > 1.2) return;
+  const L = state.pace || (state.pace = []), e = { at, dep, el: +el.toFixed(2), p: +p.toFixed(3), k: +((r.paceK || 1) * p).toFixed(3) };
+  const i = L.findIndex(x => x.dep === dep); if (i >= 0) L[i] = e; else L.push(e);
+  state.pace = L.filter(x => Date.now() - x.at < 4 * 86400e3).slice(-8); saveState();
+}
+function paceK() {
+  if (state.paceAuto === false) return 1;
+  const L = (state.pace || []).filter(e => Date.now() - e.at < 4 * 86400e3); if (L.length < 2) return 1;
+  return Math.max(0.9, Math.min(1.1, med(L.map(e => e.k))));
+}
+const pctTxt = v => { const n = Math.round((v - 1) * 100); return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' %'; };
+// Cap lu sur la capture du jeu, s'il correspond à la dernière position saisie.
+function capHdg() {
+  const I = state.inst; if (!I || I.hdg == null || !state.posAt) return null;
+  return Math.abs(I.at - state.posAt) < 20 * 60e3 && Date.now() - I.at < 3 * 3600e3 ? I.hdg : null;
+}
+// Cap prévu là où se trouve le bateau : segment le plus proche de la route suivie (programmations, bouées, ou route affichée).
+// Rien près d'un changement de cap (le bateau peut être juste avant ou juste après la manœuvre).
+function plannedHdg() {
+  if (!racing() || START === OUESSANT) return null;
+  const r = results[selected] && results[selected].ok && grid ? results[selected] : null;
+  const P = posedTrace() || (r ? routePts(r) : null); if (!P || P.length < 2) return null;
+  const k = Math.cos(START.lat * D2R), X = lo => lo * 60 * k, Y = la => la * 60, px = X(START.lon), py = Y(START.lat);
+  let best = null;
+  for (let i = 0; i < P.length - 1; i++) {
+    const ax = X(P[i][2]), ay = Y(P[i][1]), dx = X(P[i + 1][2]) - ax, dy = Y(P[i + 1][1]) - ay, L = dx * dx + dy * dy; if (!L) continue;
+    const u = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)), d = Math.hypot(px - ax - u * dx, py - ay - u * dy);
+    if (!best || d < best.d) best = { d, i, u };
+  }
+  if (!best || best.d > 15) return null;
+  const brg = i => bearing(P[i][1], P[i][2], P[i + 1][1], P[i + 1][2]), h = brg(best.i), dif = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+  const segMin = (P[best.i + 1][0] - P[best.i][0]) / 60e3;
+  if (best.u * segMin < 15 && best.i > 0 && dif(brg(best.i - 1), h) > 10) return null;
+  if ((1 - best.u) * segMin < 15 && best.i < P.length - 2 && dif(brg(best.i + 1), h) > 10) return null;
+  return { hdg: h, src: posedTrace() ? (state.posed && state.posed.flags && state.posed.flags.length ? 'tes bouées' : 'tes programmations') : 'la route' };
 }
 // Bouées posées que le bateau n'a pas encore passées, d'après sa position sur la trace prévue.
 function posedAhead() {
@@ -5250,7 +5315,7 @@ function logPos() {
   const last = L[L.length - 1];
   if (last && Math.abs(at - last.at) < 20 * 60e3) L[L.length - 1] = entry; else L.push(entry);
   L.sort((a, b) => a.at - b.at); if (L.length > 600) L.splice(0, L.length - 600);
-  saveState(); renderLog(); renderBilan();
+  measurePace(); saveState(); renderLog(); renderBilan();
 }
 function renderLog() {
   const box = $('#logChart'), list = $('#logList'); if (!box) return;
@@ -5441,6 +5506,15 @@ function updateBridge(pc) {
       if (fresh) $('#dDriftT').textContent = 'Hors route : reprogramme';
       $('#dDriftS').textContent = driftText(d) + (fresh ? ' La route vient d\'être recalculée depuis ta position : recopie ses programmations dans le jeu, puis enregistre-les.' : ' Les prochaines programmations ne tombent plus au bon endroit : refais le calcul depuis ta position.');
       $('#dDriftGo').hidden = fresh; } }
+  // Vitesse réelle / prévue, et cap du jeu
+  { const PL = (state.pace || []).filter(e => now - e.at < 4 * 86400e3), K = paceK(), last = PL[PL.length - 1];
+    if (!last) { $('#dPace').textContent = '—'; $('#dPaceSub').textContent = 'Mesurée au prochain point, une heure ou plus après un calcul.'; }
+    else { $('#dPace').textContent = pctTxt(last.p); $('#dPaceSub').textContent = 'sur ' + fmtShort(last.el) + ' de route depuis le calcul de ' + hourFmt.format(new Date(last.dep)) + '. ' + (state.paceAuto === false ? 'Correction désactivée.' : PL.length < 2 ? 'Correction dès la 2e mesure.' : 'Correction appliquée : ' + pctTxt(K) + ' (' + PL.length + ' mesures).'); }
+    const ch = capHdg(), ph = plannedHdg(), he = $('#dHdg'); he.classList.remove('late');
+    if (ch == null) { he.textContent = '—'; $('#dHdgSub').textContent = 'Lu sur une capture de la vue carte.'; }
+    else { he.textContent = ch + '°'; const dd = ph ? ((ch - ph.hdg + 540) % 360) - 180 : null;
+      if (dd != null && Math.abs(dd) > 8) he.classList.add('late');
+      $('#dHdgSub').textContent = ph ? (Math.abs(dd) <= 8 ? 'conforme à ' + ph.src + ' (' + Math.round(ph.hdg) + '°)' : ph.src.charAt(0).toUpperCase() + ph.src.slice(1) + ' prévoi' + (ph.src === 'la route' ? 't ' : 'ent ') + Math.round(ph.hdg) + '° ici : vérifie ta programmation.') : 'Lu à ' + hourFmt.format(new Date(state.inst.at)) + '.'; } }
   // Recalcul automatique après une nouvelle prévision
   { const A = state.autoMsg, el = $('#dAuto'), show = A && now - A.at < 8 * 3600e3 && !A.seen; el.hidden = !show;
     if (show) { el.classList.toggle('chg', !!A.chg); el.classList.toggle('ok', !A.chg && !A.busy); $('#dAutoT').textContent = A.title; $('#dAutoS').textContent = A.txt; $('#dAutoOk').hidden = !!A.busy; } }
@@ -5666,7 +5740,7 @@ document.querySelectorAll('.ccard').forEach(b => {
 $('.hero .ttl').addEventListener('click', () => showTab('courses'));
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 try { renderProgsSaved(); renderExt(); } catch (e) {}
-applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); renderBilan(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
+applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); renderBilan(); showCal(); updateChrono(); renderPosed(); showStyle(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
 
