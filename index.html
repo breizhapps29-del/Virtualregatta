@@ -3293,7 +3293,11 @@ async function autoRecalc() {
   }
   const title = 'Nouvelle prévision GFS de ' + utcH(run0);
   state.autoMsg = { at: now, title, txt: 'Recalcul de la route en cours…', busy: true }; saveState(); updateDash();
-  await refreshAll();
+  // Le calcul ne doit jamais rester bloqué sur « en cours » : erreur ou plus de 6 min (chargement du vent qui ne répond pas), on le dit.
+  let err = null;
+  try { await Promise.race([refreshAll(), new Promise((_, no) => setTimeout(() => no(new Error('pas de réponse en 6 min')), 6 * 60e3))]); }
+  catch (e) { err = e; }
+  if (err) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + (err.message || err) + '). Touche « Mettre à jour la route ».', chg: true, retry: true }; saveState(); updateDash(); return; }
   const r = results[selected];
   if (!r || !r.ok || !grid || gfsRun < run0) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + $('#status').textContent + '). Touche « Mettre à jour la route ».', chg: true }; saveState(); updateDash(); return; }
   const arr = atT(r.arrT).getTime(), dA = (arr - oldArr) / 3600e3;
@@ -3399,11 +3403,14 @@ async function refreshAll() {
 }
 $('#btnGo').addEventListener('click', refreshAll);
 $('#dDriftGo').addEventListener('click', refreshAll);
-$('#dAutoOk').addEventListener('click', () => { if (state.autoMsg) state.autoMsg.seen = true; saveState(); updateDash(); });
+$('#dAutoOk').addEventListener('click', () => { const re = state.autoMsg && state.autoMsg.retry; if (state.autoMsg) state.autoMsg.seen = true; saveState(); updateDash(); if (re) refreshAll(); });
 $('#autoRun').checked = state.autoRun !== false;
 $('#routeStyle').value = state.routeStyle === 'eco' ? 'eco' : 'normal';
 // v125 : la route lit le vent au milieu de chaque pas ; les mesures de progression faites contre les routes d'avant (trop optimistes)
 // fausseraient la correction : on repart de zéro.
+// Un recalcul automatique interrompu (appli fermée ou mise en veille pendant le calcul) ne doit pas rester « en cours » :
+// on efface le message et on autorise un nouvel essai.
+if (state.autoMsg && state.autoMsg.busy) { state.autoMsg = null; state.autoDone = null; saveState(); }
 if (state.paceVer !== 2) { state.pace = []; state.paceVer = 2; saveState(); }
 $('#paceAuto').checked = state.paceAuto !== false;
 function showStyle() {
@@ -4909,7 +4916,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '125';
+const VERSION = '126';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5554,7 +5561,8 @@ function updateBridge(pc) {
       $('#dHdgSub').textContent = ph ? (Math.abs(dd) <= 8 ? 'conforme à ' + ph.src + ' (' + Math.round(ph.hdg) + '°)' : ph.src.charAt(0).toUpperCase() + ph.src.slice(1) + ' prévoi' + (ph.src === 'la route' ? 't ' : 'ent ') + Math.round(ph.hdg) + '° ici : vérifie ta programmation.') : 'Lu à ' + hourFmt.format(new Date(state.inst.at)) + '.'; } }
   // Recalcul automatique après une nouvelle prévision
   { const A = state.autoMsg, el = $('#dAuto'), show = A && now - A.at < 8 * 3600e3 && !A.seen; el.hidden = !show;
-    if (show) { el.classList.toggle('chg', !!A.chg); el.classList.toggle('ok', !A.chg && !A.busy); $('#dAutoT').textContent = A.title; $('#dAutoS').textContent = A.txt; $('#dAutoOk').hidden = !!A.busy; } }
+    if (show && A.busy && now - A.at > 7 * 60e3 && !refreshing) { A.busy = false; A.chg = true; A.retry = true; A.txt = 'Le recalcul automatique ne s\'est pas terminé. Touche « Recalculer » ci-dessous.'; state.autoDone = null; saveState(); }
+    if (show) { el.classList.toggle('chg', !!A.chg); $('#dAutoOk').textContent = A.retry ? 'Recalculer' : 'Vu'; el.classList.toggle('ok', !A.chg && !A.busy); $('#dAutoT').textContent = A.title; $('#dAutoS').textContent = A.txt; $('#dAutoOk').hidden = !!A.busy; } }
   // Verdict
   const V = $('#dVerdict'), vt = $('#dVerdictT'), vs = $('#dVerdictS'), ico = $('#dVerdictIco'), eta = posedEta();
   V.classList.remove('ok', 'chg');
