@@ -4107,8 +4107,15 @@ function inGrid(lat, lon) { const g = grid; return lat >= g.lat0 && lat <= g.lat
 // Cap du bateau au départ : la direction réellement suivie pendant la première demi-heure de route
 // (le premier pas de calcul peut être très court et partir dans une autre direction).
 function startHdg(r) {
-  const q = boatAt(r, r.depT + 0.5);
-  return q && hav(START.lat, START.lon, q.lat, q.lon) > 0.5 ? bearing(START.lat, START.lon, q.lat, q.lon) : r.steps[0].hdg;
+  // La route peut avoir été calculée depuis une position plus ancienne : on prend le cap du tronçon
+  // de route le plus proche de la position saisie, pas celui du départ du calcul.
+  let best = null, bd = 1e9;
+  for (let t = r.depT; t <= Math.min(r.arrT, r.depT + 72); t += 0.1) {
+    const q = boatAt(r, t); if (!q) continue; const d = hav(START.lat, START.lon, q.lat, q.lon); if (d < bd) { bd = d; best = t; }
+  }
+  if (best === null || bd > 60) return r.steps[0].hdg;
+  const a = boatAt(r, best), b = boatAt(r, Math.min(r.arrT, best + 0.5));
+  return b && hav(a.lat, a.lon, b.lat, b.lon) > 0.5 ? bearing(a.lat, a.lon, b.lat, b.lon) : a.s.hdg;
 }
 // Angle à l'écran d'un cap géographique : sur le globe, le nord n'est « en haut » qu'au centre de la vue.
 function scrAng(lat, lon, hdg) {
@@ -4803,7 +4810,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '119';
+const VERSION = '120';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
