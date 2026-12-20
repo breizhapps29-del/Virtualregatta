@@ -4104,6 +4104,18 @@ function zoomAt(x, y, f) {
 function sched() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; drawMap(); }); }
 const curT = () => num($('#tsl').value) || 0;
 function inGrid(lat, lon) { const g = grid; return lat >= g.lat0 && lat <= g.lat0 + (g.nLat - 1) * g.d && lon >= g.lon0 && lon <= g.lon0 + (g.nLon - 1) * g.d; }
+// Cap du bateau au départ : la direction réellement suivie pendant la première demi-heure de route
+// (le premier pas de calcul peut être très court et partir dans une autre direction).
+function startHdg(r) {
+  const q = boatAt(r, r.depT + 0.5);
+  return q && hav(START.lat, START.lon, q.lat, q.lon) > 0.5 ? bearing(START.lat, START.lon, q.lat, q.lon) : r.steps[0].hdg;
+}
+// Angle à l'écran d'un cap géographique : sur le globe, le nord n'est « en haut » qu'au centre de la vue.
+function scrAng(lat, lon, hdg) {
+  const a = XY(lat, lon), q = dest(lat, lon, hdg, 3), b = XY(q[0], q[1]);
+  if (a === HID || b === HID || (a[0] === b[0] && a[1] === b[1])) return hdg;
+  return Math.atan2(b[0] - a[0], -(b[1] - a[1])) / D2R;
+}
 function boatAt(r, t) {
   if (!r || !r.ok || t < r.depT || t > r.arrT) return null;
   for (const s of r.steps) if (t <= s.t1 + 1e-9) {
@@ -4631,19 +4643,17 @@ function drawMap() {
     // Halo de position et vecteur de cap (2 h de route) devant le bateau.
     const gl = c.createRadialGradient(sx, sy, 4, sx, sy, 26); gl.addColorStop(0, 'rgba(242,180,65,0.45)'); gl.addColorStop(1, 'rgba(242,180,65,0)');
     c.fillStyle = gl; c.beginPath(); c.arc(sx, sy, 26, 0, 7); c.fill();
-    if (showRoute) { const s0 = r.steps[0], q = dest(START.lat, START.lon, s0.hdg, s0.bs * 2), [qx, qy] = XY(q[0], q[1]);
-      if (qx !== HID[0] && Math.hypot(qx - sx, qy - sy) > 22) { c.save(); c.strokeStyle = col('--accent'); c.lineWidth = 2; c.setLineDash([2, 4]); c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, sy); c.lineTo(qx, qy); c.stroke(); c.restore(); } }
   }
-  if (showRoute && START !== OUESSANT) boat(sx, sy, r.steps[0].hdg, col('--accent'), 15);
+  if (showRoute && START !== OUESSANT) boat(sx, sy, scrAng(START.lat, START.lon, startHdg(r)), col('--accent'), 15);
   else { c.fillStyle = col('--accent'); c.strokeStyle = halo; c.lineWidth = 2; c.beginPath(); c.arc(sx, sy, 6, 0, 7); c.stroke(); c.fill(); }
-  if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, b.s.hdg, ink, 13); } }
+  if (showRoute) { const b = boatAt(r, t); if (b && Math.abs(t - r.depT) > 0.4) { const [x, y] = XY(b.lat, b.lon); boat(x, y, scrAng(b.lat, b.lon, b.s.hdg), ink, 13); } }
   // Bateau de la route importée, à l'heure du curseur (turquoise), pour voir qui est devant.
   if (state.ext && state.ext.pts && grid) {
     const P = state.ext.pts, ms = grid.t0 + t * 3600e3, q = extAt(P, ms);
     if (q) {
       let i = 1; while (i < P.length - 1 && P[i][0] < ms) i++;
       const hd = bearing(P[i - 1][1], P[i - 1][2], P[i][1], P[i][2]), [x, y] = XY(q[0], uw(q[1]));
-      boat(x, y, hd, '#2EC4D6', 11);
+      boat(x, y, scrAng(q[0], q[1], hd), '#2EC4D6', 11);
       let gap = '';
       if (showRoute) { const b = boatAt(r, t); if (b) gap = ' Écart avec notre bateau : ' + Math.round(hav(b.lat, b.lon, q[0], q[1])) + ' Mn.'; }
       mapHits.push({ x, y, r: 14, text: 'Bateau de la route importée, ' + clockFmt.format(new Date(ms)) + ' : ' + fmtDM(q[0], 'N', 'S') + ', ' + fmtDM(q[1], 'E', 'O') + '.' + gap });
@@ -4793,7 +4803,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '118';
+const VERSION = '119';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
