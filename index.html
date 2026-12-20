@@ -3300,7 +3300,7 @@ async function autoRecalc() {
   catch (e) { err = e; }
   if (err) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + (err.message || err) + '). Touche « Mettre à jour la route ».', chg: true, retry: true }; saveState(); updateDash(); return; }
   const r = results[selected];
-  if (!r || !r.ok || !grid || gfsRun < run0) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + $('#status').textContent + '). Touche « Mettre à jour la route ».', chg: true }; saveState(); updateDash(); return; }
+  if (!r || !r.ok || !grid || gfsRun < Math.min(run0, gameRun())) { state.autoMsg = { at: now, title, txt: 'Le recalcul automatique n\'a pas abouti (' + $('#status').textContent + '). Touche « Mettre à jour la route ».', chg: true }; saveState(); updateDash(); return; }
   const arr = atT(r.arrT).getTime(), dA = (arr - oldArr) / 3600e3;
   let div = null;
   for (const o of oldS) { const b = boatAt(r, (o.ms - grid.t0) / 3600e3); if (!b) break; const dh = Math.abs(((b.s.hdg - o.hdg + 540) % 360) - 180); if (dh > 10 || Math.sign(b.s.twa) !== Math.sign(o.twa)) { div = { ms: o.ms, from: o.hdg, to: b.s.hdg }; break; } }
@@ -3458,6 +3458,12 @@ function viaAhead(tgt) {
   }
   return V.slice(k);
 }
+// La route part de la dernière position saisie, mais à l'heure actuelle : une position vieille de plus de 30 min décale tout le calcul.
+function posAgeNote() {
+  if (!racing() || !state.posAt || state.posEst) return '';
+  const m = Math.round((Date.now() - state.posAt) / 60e3);
+  return m > 30 ? ' Attention : ta position date de ' + (m >= 60 ? fmtDur(m / 60) : m + ' min') + ', la route part de là comme si tu y étais maintenant. Fais le point avec une capture pour un calcul juste.' : '';
+}
 function makeCfg() {
   // Renvoie la configuration du calcul, ou null après avoir affiché ce qui manque.
   const tgt = target(), coef = num(state.coef), penalty = num(state.pen), dt = num(state.dt);
@@ -3479,7 +3485,7 @@ function makeCfg() {
   const sp = num(state.sailPen);
   calcCoef();
   const KP = racing() ? paceK() : 1, KG = racing() ? gameKf() : 1, K = Math.max(0.8, Math.min(1.1, KP * KG)), eco = state.routeStyle === 'eco';
-  return { coefBands: coefBands && coefBands.map(b => ({ ...b, k: b.k * K })), paceK: KP, gameK: KG, manK: eco ? ECO_MAN : 1, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef: coef * K, penalty, minLeg: Math.max(isNaN(ml) || ml < 0 ? 0 : ml, eco ? ECO_LEG : 0), sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
+  return { coefBands: coefBands && coefBands.map(b => ({ ...b, k: b.k * K })), paceK: KP, gameK: KG, coefBase: coefBase(), manK: eco ? ECO_MAN : 1, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef: coef * K, penalty, minLeg: Math.max(isNaN(ml) || ml < 0 ? 0 : ml, eco ? ECO_LEG : 0), sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
 }
 // La porte « Puis » trop loin pour la prévision : on refait le calcul jusqu'à la première porte seulement.
 function firstOnly(cfg) {
@@ -3491,7 +3497,7 @@ async function runList(cfg, times, label) {
   for (let i = 0; i < times.length; i++) {
     setStatus(label + ' ' + (i + 1) + ' / ' + times.length + '…');
     await new Promise(r => setTimeout(r, 20));
-    results.push(Object.assign(computeRoute(cfg, windGrid, times[i]), { paceK: cfg.paceK || 1 }));
+    results.push(Object.assign(computeRoute(cfg, windGrid, times[i]), { paceK: cfg.paceK || 1, gameK: cfg.gameK || 1, coefBase: cfg.coefBase, manK: cfg.manK || 1 }));
   }
   results.sort((a, b) => a.depT - b.depT);
 }
@@ -3527,7 +3533,7 @@ async function run() {
           const thr = Math.max(0.25, Math.min(0.75, 0.004 * (kept.arrT - base)));
           // Bouées qui obligent à serrer le vent bien en dessous de l'angle optimal : on conseille de changer, même si le calcul ne voit pas de gros gain.
           const pinch = pinchTime(kept), pin = pinch >= 0.25;
-          kept.paceK = cfg.paceK || 1;
+          kept.paceK = cfg.paceK || 1; kept.gameK = cfg.gameK || 1; kept.coefBase = cfg.coefBase; kept.manK = cfg.manK || 1;
           if (gain < thr && !short && !pin) { kept.keep = { gain, n: left.length, min: thr }; results = [kept]; }
           else opt.change = { gain: Math.max(gain, 0), n: left.length, cover: short ? aw : 0, min: thr, pinch: pin ? pinch : 0, pinchA: pin ? pinchAng(kept) : 0, best: pin ? bestUpAngle(kept.steps[0].tws) : 0 };
         }
@@ -3554,7 +3560,7 @@ async function run() {
     }
     const bi = bestIndex();
     if (bi < 0) { setStatus('Aucune route trouvée. Vérifie le départ et la destination' + (Math.abs(+state.coef - 1) > 0.2 ? ', et le coefficient de polaire (' + state.coef + ') dans Réglages' : '') + '.', true); setResultsVisible(false); return; }
-    selected = bi; setStatus(adv + (short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.') + (startShift ? ' Ton bateau est noté dans la zone interdite : la route part du point de mer le plus proche, à ' + String(startShift).replace('.', ',') + ' Mn. Vérifie ta position dans le jeu.' : ''));
+    selected = bi; setStatus(adv + (short1 ? 'Calcul terminé, jusqu\'à la première porte seulement : la porte suivante est trop loin pour la prévision.' : 'Calcul terminé.') + (startShift ? ' Ton bateau est noté dans la zone interdite : la route part du point de mer le plus proche, à ' + String(startShift).replace('.', ',') + ' Mn. Vérifie ta position dans le jeu.' : '') + posAgeNote());
     setResultsVisible(true); renderResults();
   } finally { btn.disabled = false; }
 }
@@ -3861,9 +3867,26 @@ function renderProgs(r) {
     const e = useAng ? lastAng : lastCap, X = seg(e), T = dur(X) || 1;
     const twaAvg = X.reduce((t, q) => t + q.twa * (q.t1 - q.t0), 0) / T;
     const sx = X.reduce((t, q) => t + Math.sin(q.hdg * D2R) * (q.t1 - q.t0), 0), cx = X.reduce((t, q) => t + Math.cos(q.hdg * D2R) * (q.t1 - q.t0), 0);
-    const hdg = (Math.atan2(sx, cx) / D2R + 360) % 360;
-    L.push({ t0: S[a].t0, t1: S[e].t1, twaAvg, hdg, sail: sailOf(S[a]), mode: useAng ? 'ang' : 'cap', upw });
+    let hdg = (Math.atan2(sx, cx) / D2R + 360) % 360;
+    // Cap fixe : la corde du tronçon (du point de départ au point d'arrivée de la route), pas la moyenne des caps dans le temps,
+    // qui dévie dès que la vitesse change le long du tronçon. Le bateau du jeu arrive ainsi au bon endroit.
+    if (!useAng) { const ea = S[e + 1] ? [S[e + 1].lat0, S[e + 1].lon0] : [r.end.lat, r.end.lon]; if (hav(S[a].lat0, S[a].lon0, ea[0], ea[1]) > 0.5) hdg = bearing(S[a].lat0, S[a].lon0, ea[0], ea[1]); }
+    L.push({ t0: S[a].t0, t1: S[e].t1, twaAvg, hdg, sail: sailOf(S[a]), mode: useAng ? 'ang' : 'cap', upw, a, e });
     a = e + 1;
+  }
+  // Angle au vent de chaque tronçon « angle » : celui qui, rejoué comme dans le jeu (le cap suit le vent toutes les 10 min),
+  // mène au bout du tronçon de la route. La moyenne des angles de la route, lus au début de chaque pas, s'en écartait
+  // (jusqu'à 10 Mn en 3 h quand le vent tourne).
+  for (const g of L) if (g.mode === 'ang') {
+    const A = S[g.a], E = S[g.e + 1] ? { lat: S[g.e + 1].lat0, lon: S[g.e + 1].lon0 } : r.end;
+    if (hav(A.lat0, A.lon0, E.lat, E.lon) < 3) continue;
+    const base = g.twaAvg; let best = base, bd = Infinity;
+    for (let d = -6; d <= 6.001; d += 0.5) {
+      const x = base + d; if (Math.sign(x) !== Math.sign(base) || Math.abs(x) > 178 || Math.abs(x) < 25) continue;
+      const tr = simOrders([{ ...g, twaAvg: x }], null, 1, 0, 0, 0, { t: A.t0, lat: A.lat0, lon: A.lon0 }), q = tr[tr.length - 1], dd = hav(q[1], q[2], E.lat, E.lon);
+      if (dd < bd - 1e-6) { bd = dd; best = x; }
+    }
+    g.twaAvg = best;
   }
   progList = L.slice(0, 15);
   fillPjH();
@@ -4919,7 +4942,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '127';
+const VERSION = '128';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5020,21 +5043,27 @@ const ECO_MAN = 2.5, ECO_LEG = 3;
 // Progression réelle : à chaque point, on compare le chemin fait depuis le calcul de la route à celui qu'elle prévoyait.
 // Rapport > 1 : le bateau avance plus vite que prévu. Le facteur appliqué au calcul est la médiane des derniers rapports.
 function measurePace() {
-  const r = results[selected]; if (!racing() || !r || !r.ok || !grid || state.posEst || START === OUESSANT) return;
+  // Route « peu de manœuvres » : son heure d'arrivée est volontairement pessimiste, elle fausserait la mesure.
+  const r = results[selected]; if (!racing() || !r || !r.ok || !grid || state.posEst || START === OUESSANT || (r.manK || 1) > 1) return;
   const at = state.posAt || Date.now(), dep = atT(r.depT).getTime(), el = (at - dep) / 3600e3;
   if (el < 1 || el > 12) return;
   const c = comparePlan({ pts: routePts(r) }, START.lat, START.lon, at); if (c.over || c.off > 15) return;
   const p = (el + c.lead) / el; if (p < 0.8 || p > 1.2) return;
-  const L = state.pace || (state.pace = []), e = { at, dep, el: +el.toFixed(2), p: +p.toFixed(3), k: +((r.paceK || 1) * p).toFixed(3) };
+  // k est exprimé avec le coefficient de polaire de cette route (base) : si les relevés de vitesse changent ce coefficient ensuite,
+  // la correction se réajuste au lieu de compter deux fois le même écart.
+  const L = state.pace || (state.pace = []), e = { at, dep, el: +el.toFixed(2), p: +p.toFixed(3), k: +((r.paceK || 1) * p).toFixed(3), base: r.coefBase || coefBase() };
   const i = L.findIndex(x => x.dep === dep); if (i >= 0) L[i] = e; else L.push(e);
   state.pace = L.filter(x => Date.now() - x.at < 4 * 86400e3).slice(-8); saveState();
 }
 // Calage sur la projection du jeu, valable 3 jours.
-function gameKf() { const G = state.gameK; return G && Date.now() - G.at < 3 * 86400e3 ? G.k : 1; }
+// Coefficient de polaire actuel (relevés de vitesse), à 15 nds : sert de référence aux deux corrections ci-dessous.
+function coefBase() { return coefAt({ coef: num(state.coef) || 1, coefBands }, 15) || 1; }
+function gameKf() { const G = state.gameK; return G && Date.now() - G.at < 3 * 86400e3 ? Math.max(0.8, Math.min(1.1, G.k * (G.base || coefBase()) / coefBase())) : 1; }
 function paceK() {
   if (state.paceAuto === false) return 1;
   const L = (state.pace || []).filter(e => Date.now() - e.at < 4 * 86400e3); if (L.length < 2) return 1;
-  return Math.max(0.9, Math.min(1.1, med(L.map(e => e.k))));
+  const b = coefBase();
+  return Math.max(0.9, Math.min(1.1, med(L.map(e => e.k * (e.base || b) / b))));
 }
 const pctTxt = v => { const n = Math.round((v - 1) * 100); return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n) + ' %'; };
 // Cap lu sur la capture du jeu, s'il correspond à la dernière position saisie.
@@ -5198,7 +5227,7 @@ $('#pjGo').addEventListener('click', () => {
   // Écart d'au moins 15 min sur 12 h ou plus : la route peut caler sa vitesse sur celle du jeu (son vent et sa polaire),
   // pour que les programmations tombent au bon endroit. Le facteur se cumule avec celui déjà appliqué.
   if (mins >= 15 && h >= 12) {
-    const k = Math.max(0.8, Math.min(1.1, gameKf() * f)), btn = $('#pjCal');
+    const k = Math.max(0.8, Math.min(1.1, ((r && r.gameK) || 1) * f)), btn = $('#pjCal');
     pjCalK = k; btn.hidden = false; btn.textContent = 'Caler la vitesse sur le jeu (' + pctTxt(k) + ') et recalculer';
   }
   msg.textContent = head + body;
@@ -5206,7 +5235,7 @@ $('#pjGo').addEventListener('click', () => {
 let pjCalK = null;
 $('#pjCal').addEventListener('click', () => {
   if (pjCalK == null) return;
-  state.gameK = { k: +pjCalK.toFixed(3), at: Date.now() }; saveState(); $('#pjCal').hidden = true;
+  const rr = results[selected]; state.gameK = { k: +pjCalK.toFixed(3), at: Date.now(), base: (rr && rr.coefBase) || coefBase() }; saveState(); $('#pjCal').hidden = true;
   $('#pjMsg').textContent += ' Vitesse calée sur le jeu : ' + pctTxt(pjCalK) + '. Recalcul en cours…';
   if (typeof showStyle === 'function') showStyle();
   refreshAll();
