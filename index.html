@@ -303,10 +303,25 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 .tabs button[aria-current="page"]{color:var(--fg)}
 .tabs button[aria-current="page"] svg{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
 @media (prefers-reduced-motion:reduce){.tabs button svg{transition:none}}
+
+/* Écran d'accueil (une fois par session) et illustrations des écrans vides */
+#splash{position:fixed;inset:0;z-index:100;background:#060F16 url(splash.webp) 50% 30%/cover no-repeat;display:flex;align-items:flex-end;justify-content:center;padding:0 24px calc(48px + env(safe-area-inset-bottom,0px));transition:opacity .45s ease,visibility .45s}
+#splash.out{opacity:0;visibility:hidden}
+#splash .splt{display:flex;align-items:center;gap:12px;color:#F3F7FA}
+#splash img{border-radius:12px;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+#splash b{display:block;font-family:var(--font-display);font-size:1.9rem;line-height:1}
+#splash span{font-size:.85rem;color:rgba(230,240,246,.75)}
+@media (prefers-reduced-motion:reduce){#splash{transition:none}}
+.empty{align-items:center;text-align:center;border-style:solid;border-radius:var(--r);background:var(--surface);padding:6px 16px 20px}
+.empty p{max-width:40ch}
+.eimg{width:100%;max-width:420px;height:auto;display:block;margin:0 auto;-webkit-mask-image:radial-gradient(ellipse 70% 70% at 50% 50%,#000 55%,transparent 100%);mask-image:radial-gradient(ellipse 70% 70% at 50% 50%,#000 55%,transparent 100%)}
+:root[data-theme="light"] .eimg{border-radius:12px;-webkit-mask-image:none;mask-image:none}
 </style>
 <script src="geo/geo.js"></script>
 </head>
 <body>
+<div id="splash" aria-hidden="true"><div class="splt"><img src="logo-128.png" alt="" width="44" height="44"><div><b>Routage VR</b><span>Routeur pour Virtual Regatta Offshore</span></div></div></div>
+<script>try { if (sessionStorage.getItem('vr-splash')) document.getElementById('splash').remove(); else sessionStorage.setItem('vr-splash', '1'); } catch (e) {}</script>
 <div class="page">
   <header class="top hero">
     <img class="logo" src="logo-128.png" alt="" width="52" height="52">
@@ -552,6 +567,7 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
   <!-- ===================== Route ===================== -->
   <section class="tab" id="tab-route" hidden>
     <div class="empty" id="routeEmpty">
+      <img class="eimg" src="empty-route.webp" alt="" width="800" height="450" loading="lazy">
       <p>Aucune route calculée pour l'instant. Les bouées à poser et la feuille de route s'afficheront ici.</p>
       <button type="button" data-tab="course">Faire le point</button>
     </div>
@@ -4557,7 +4573,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '110';
+const VERSION = '111';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -4909,7 +4925,7 @@ function renderBilan() {
     facts.push(['Classement', last.rank.toLocaleString('fr-FR') + 'e' + (last.total ? ' sur ' + last.total.toLocaleString('fr-FR') : '') + pc(last)]);
     if (R.length > 1) { const g = first.rank - last.rank; facts.push(['Depuis le premier relevé', (g > 0 ? g.toLocaleString('fr-FR') + ' places gagnées' : g < 0 ? (-g).toLocaleString('fr-FR') + ' places perdues' : 'même place') + ' (' + first.rank.toLocaleString('fr-FR') + 'e le ' + dayFmt.format(new Date(first.at)).replace(/\.$/, '') + ')']); facts.push(['Meilleur classement', best.rank.toLocaleString('fr-FR') + 'e, ' + clockFmt.format(new Date(best.at))]); }
   }
-  if (!facts.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Note ton classement ci-dessous ou fais le point avec une capture : le bilan se remplira au fil de la course.'; box.append(p); return; }
+  if (!facts.length) { const im = document.createElement('img'); im.className = 'eimg'; im.src = 'empty-results.webp'; im.alt = ''; im.width = 800; im.height = 450; box.append(im); const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Note ton classement ci-dessous ou fais le point avec une capture : le bilan se remplira au fil de la course.'; box.append(p); return; }
   const dl = document.createElement('dl'); dl.className = 'facts';
   facts.forEach(([k, v]) => { const a = document.createElement('dt'); a.textContent = k; const b = document.createElement('dd'); b.textContent = v; dl.append(a, b); });
   box.append(dl);
@@ -5338,6 +5354,9 @@ try { renderProgsSaved(); renderExt(); } catch (e) {}
 applyBoat(); fillSettings(); showPen(); showSpeed(); showAway(); syncCustom(); syncNext(); if (!(state.log || []).length && state.posAt) logPos(); renderLog(); renderBilan(); showCal(); updateChrono(); renderPosed(); updateDash(); updateTime();
 showTab(location.hash.slice(1) || 'course', false);
 restoreSession();
+
+// Écran d'accueil : il s'efface dès que l'appli est prête (au moins 0,7 s pour qu'il ne clignote pas).
+(() => { const sp = document.getElementById('splash'); if (!sp) return; const t0 = performance.now(), go = () => setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }, Math.max(0, 700 - (performance.now() - t0))); if (document.readyState === 'complete') go(); else addEventListener('load', go); setTimeout(() => sp.isConnected && go(), 2500); })();
 </script>
 </body>
 </html>
