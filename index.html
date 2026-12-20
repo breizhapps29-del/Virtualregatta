@@ -3817,6 +3817,7 @@ function upwindUntil(r) {
 // Programmations : un changement d'angle ou de cap à chaque nouveau bord, 15 au plus.
 // Au près, un seul ordre par bord (l'angle au vent), même si le cap tourne avec le vent.
 function renderProgs(r) {
+  SIM_CFG = null;
   const box = $('#progs'); box.textContent = '';
   // Un ordre par tronçon, comme dans le jeu : un cap fixe tant que le cap de la route bouge peu (±4°), un angle au vent fixe tant que
   // l'angle bouge peu (±3°) alors que le cap tourne avec le vent. Au près, l'angle d'abord (une saute de vent ne met jamais face au vent).
@@ -3877,15 +3878,24 @@ function lagFactor() {
   if (L && Date.now() - L.at < 36 * 3600e3 && L.f > 0.6 && L.f < 1) f = Math.min(f, L.f - 0.02);
   return Math.max(0.75, f);
 }
+let SIM_ROT = 0, SIM_ROT_T0 = 0, SIM_CFG = null;   // rotation du vent (°), à partir de l'heure SIM_ROT_T0, pour tester la tenue des ordres à une prévision un peu fausse
 function simOrders(L, r, f, from, shift, to = L.length - 1, st = null) {
-  const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6;
+  const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6, K = racing() ? paceK() : 1;
   const T = L.map((g, i) => i >= from && i <= to && i > 0 ? g.t0 + shift : g.t0), tEnd = Math.min(L[L.length - 1].t1 + (to === L.length - 1 ? shift : 0), grid.nT - 1);
   let la = st ? st.lat : r.steps[0].lat0, lo = st ? st.lon : r.steps[0].lon0, t = st ? st.t : r.steps[0].t0, k = 0; const tr = [[t, la, lo]];
+  // Le jeu fait perdre du temps à chaque virement, empannage ou changement de voile, comme le calcul de la route :
+  // sans ces pertes, la simulation des ordres prenait de l'avance (13 Mn après 8 manœuvres) et faussait le contrôle des bouées.
+  if (!SIM_CFG) { try { SIM_CFG = makeCfg(); } catch (e) { SIM_CFG = { penalty: num(state.pen) || 0 }; } }
   while (t < tEnd) {
-    while (k + 1 < L.length && T[k + 1] <= t + 1e-9) k++;
-    const g = L[k], w = windGrid(la, lo, t);
-    const h = g.mode === 'ang' ? (w.twd + g.twaAvg + 360) % 360 : g.hdg;
-    const bs = Math.max(sailPick(angDiff(h, w.twd), w.tws).v * coefAt(cfg, w.tws) * f, 0.3);
+    const k0 = k; while (k + 1 < L.length && T[k + 1] <= t + 1e-9) k++;
+    if (k !== k0) {
+      const a = L[k - 1], b = L[k], tack = Math.sign(a.twaAvg) !== Math.sign(b.twaAvg), sail = a.sail !== b.sail;
+      if (tack || sail) { const w0 = windGrid(la, lo, t), bt = r ? boatAt(r, t) : null, E = bt && bt.s.en != null ? bt.s.en : 1;
+        t += manoeuvre(SIM_CFG, w0.tws, E, tack, sail, b.twaAvg).pen; tr.push([t, la, lo]); if (t >= tEnd) break; }
+    }
+    const g = L[k], w = windGrid(la, lo, t), twd = (w.twd + (t >= SIM_ROT_T0 ? SIM_ROT : 0) + 360) % 360;
+    const h = g.mode === 'ang' ? (twd + g.twaAvg + 360) % 360 : g.hdg;
+    const bs = Math.max(sailPick(angDiff(h, twd), w.tws).v * coefAt(cfg, w.tws) * f * K, 0.3);
     const q = dest(la, lo, h, bs * dt); t += dt; la = q[0]; lo = q[1]; tr.push([t, la, lo]);
   }
   return tr;
@@ -3906,11 +3916,26 @@ function roundCheck(r, L) {
   let gate = null, tg = null;
   for (const g of gates) { const G = gateGeom(g); for (const s of r.steps) { if (s.t0 > tEnd) break; const e = dest(s.lat0, s.lon0, s.hdg, s.bs * (s.t1 - s.t0)), x = G.cross(s.lat0, s.lon0, e[0], e[1]); if (x !== null) { gate = g; tg = s.t0; break; } } if (gate) break; }
   if (!gate) return null;
-  const G = gateGeom(gate), f = lagFactor(), pc = Math.round((1 - f) * 100);
+  const G = gateGeom(gate); let f = lagFactor(); const pc = Math.round((1 - f) * 100);
+  // Approche de la bouée : à l'angle au vent, une prévision fausse de quelques degrés décale toute la fin de route (6° sur 100 Mn = 10 Mn),
+  // et le jeu peut passer du mauvais côté. En cap fixe (cadenas ouvert), la trace reste celle de la route quel que soit le vent.
+  // Seulement hors du près : au près, l'angle reste indispensable.
+  const capped = [];
+  L.forEach((g, i) => { if (i > 0 && g.mode === 'ang' && !g.upw && Math.abs(g.twaAvg) >= 80 && Math.abs(g.twaAvg) <= 165 && g.t1 > tg - 12 && g.t0 <= tg) { g.mode = 'cap'; g.capped = true; capped.push(i + 1);
+    const a = boatAt(r, g.t0), b = boatAt(r, Math.min(g.t1, r.arrT)); if (a && b && hav(a.lat, a.lon, b.lat, b.lon) > 1) g.hdg = bearing(a.lat, a.lon, b.lat, b.lon); } });
+  const capTxt = capped.length ? ' Programmation' + (capped.length > 1 ? 's ' : ' ') + capped.join(' et ') + ' en cap (cadenas ouvert) et non à l\'angle : si le vent du jeu tourne de quelques degrés, le bateau garde la route et passe bien la bouée.' : '';
   let to = L.length - 1;
-  // La trace doit franchir la bouée ET rester hors des terres et des zones interdites sur toute la durée des ordres.
-  const ok = (ff, from, sh) => { const tr = simOrders(L, r, ff, from, sh, to); return gateTime(tr, G) !== null && tr.every(q => !isLand(q[1], q[2])); };
-  if (ok(1, 0, 0) && ok(f, 0, 0)) return { msg: 'Contournement de ' + gate.name + ' vérifié : même avec un bateau ' + pc + ' % plus lent que prévu, ces ordres font bien le tour de la bouée.' };
+  // La trace doit franchir la bouée ET rester hors des terres et des zones interdites jusqu'à une heure après, avec le vent prévu et avec
+  // un vent tourné de ±6°. Au-delà, le calcul suivant (fait après la bouée) reprendra les ordres.
+  // Avec le vent tourné, seule l'approche compte (franchir la bouée sans toucher terre) : après, le calcul suivant reprendra la main.
+  const ok1 = (ff, from, sh, full) => { const tr = simOrders(L, r, ff, from, sh, to), gt = gateTime(tr, G); return gt !== null && (!full || tr.every(q => q[0] > gt + 1 || !isLand(q[1], q[2]))); };
+  // Bouée à plus de 12 h : un bateau 6 % plus lent serait à des dizaines de milles, aucun ordre à heure fixe ne tient les deux cas.
+  // On contrôle alors la vitesse prévue seulement ; le contrôle complet se fait aux calculs suivants, plus près de la bouée.
+  const near = tg - nowT() < 12;
+  if (!near) f = 1;
+  const farTxt = near ? '' : ' La bouée est à plus de 12 h : refais le calcul en approche (moins de 12 h), l\'appli recalera les dernières programmations sur ta vraie position.';
+  const ok = (ff, from, sh) => { try { SIM_ROT_T0 = tg - 6; for (const rot of (near ? [0, -6, 6] : [0])) { SIM_ROT = rot; if (!ok1(ff, from, sh, rot === 0)) return false; } return true; } finally { SIM_ROT = 0; } };
+  if (ok(1, 0, 0) && ok(f, 0, 0)) return { msg: 'Contournement de ' + gate.name + ' vérifié : ' + (near ? 'même avec un bateau ' + pc + ' % plus lent que prévu ou' : 'avec la vitesse prévue,') + (near ? ' un vent tourné de 6° sur les 6 h avant la bouée,' : '') + ' ces ordres font bien le tour de la bouée.' + capTxt + farTxt };
   // Ordres concernés : ceux des 6 heures avant le passage prévu, et après.
   let from = L.findIndex((g, i) => i > 0 && g.t0 >= tg - 6); if (from < 1) from = 1;
   for (let sh = 0.25; sh <= 4 + 1e-9; sh += 0.25) {
@@ -3919,10 +3944,10 @@ function roundCheck(r, L) {
     if (ok(f, from, sh) && ok(1, from, sh)) {
       for (let i = from; i <= to; i++) { L[i].t0 += sh; L[i].shift = sh; L[i].t1 = i < to ? L[i + 1].t0 + sh : L[i].t1 + (i === L.length - 1 ? sh : 0); }
       L[from - 1].t1 = L[from].t0;
-      return { msg: 'Contournement de ' + gate.name + ' : si ton bateau va ' + pc + ' % moins vite que prévu, les ordres à l\'heure exacte font tourner avant la bouée. J\'ai retardé de ' + Math.round(sh * 60) + ' min les ordres à partir de ' + dayFmt.format(atT(L[from].t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(L[from].t0)) + ' (heures ci-dessous déjà corrigées). Vérifie dans le jeu que la projection passe bien au sud de la bouée.' };
+      return { msg: capTxt.trim() + (capTxt ? ' ' : '') + 'Contournement de ' + gate.name + ' : si ton bateau va ' + pc + ' % moins vite que prévu, les ordres à l\'heure exacte font tourner avant la bouée. J\'ai retardé de ' + Math.round(sh * 60) + ' min les ordres à partir de ' + dayFmt.format(atT(L[from].t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(L[from].t0)) + ' (heures ci-dessous déjà corrigées). Vérifie dans le jeu que la projection passe bien au sud de la bouée.' };
     }
   }
-  return { bad: true, msg: 'Attention, contournement de ' + gate.name + ' : je ne trouve pas d\'heures sûres pour ces ordres. Vérifie la projection du jeu autour de la bouée, et refais le calcul quand tu en seras plus près.' };
+  return { bad: true, msg: 'Attention, contournement de ' + gate.name + ' : avec un vent un peu différent de la prévision, ces ordres risquent de passer du mauvais côté. Vérifie la projection du jeu autour de la bouée, et refais le calcul quand tu en seras plus près.' + capTxt + farTxt };
 }
 // Profil : force du vent et vitesse du bateau heure par heure, avec l'angle au vent en dessous et les manœuvres en traits verticaux.
 // Profil : vitesses du vent et du bateau, angle au vent coloré par bord, manœuvres en repères. Fenêtre de 48 h, 5 jours ou toute la route.
@@ -4872,7 +4897,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '123';
+const VERSION = '124';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
