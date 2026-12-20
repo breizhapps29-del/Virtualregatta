@@ -733,12 +733,13 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
       <div class="block race">
         <h2>Vérifier la projection du jeu</h2>
         <div class="panel">
-          <p class="hint">Dans le jeu, touche le point +24 h (ou +12 h, +48 h…) de ta projection et recopie sa position ici. L'appli la compare avec la route prévue au même moment. Le vent affiché par le jeu sur ce point est celui d'aujourd'hui : il ne compte pas ici.</p>
+          <p class="hint">Dans le jeu, touche le point +24 h (ou +12 h, +48 h…, ou le repère d'une programmation) de ta projection et recopie sa position ici. L'appli la compare avec la route prévue au même moment. Le vent affiché par le jeu sur ce point est celui d'aujourd'hui : il ne compte pas ici.</p>
           <div class="row"><label for="pjH">Point de la projection</label>
             <select id="pjH"><option value="6">+6 h</option><option value="12">+12 h</option><option value="24" selected>+24 h</option><option value="48">+48 h</option><option value="72">+3 j</option></select></div>
           <div class="row"><input id="pjPos" type="text" inputmode="text" autocomplete="off" placeholder="06°N 38'37&quot; - 030°W 41'00&quot;" aria-label="Position du point de la projection"></div>
           <div class="actions"><button id="pjGo" type="button">Comparer avec la route</button></div>
           <p class="hint" id="pjMsg"></p>
+          <div class="actions"><button id="pjCal" type="button" hidden>Caler la vitesse sur le jeu et recalculer</button></div>
         </div>
       </div>
 
@@ -3416,7 +3417,8 @@ $('#paceAuto').checked = state.paceAuto !== false;
 function showStyle() {
   $('#styleHint').textContent = state.routeStyle === 'eco' ? 'Chaque virement, empannage ou changement de voile compte ' + String(ECO_MAN).replace('.', ',') + ' fois son temps, et un bord dure au moins ' + ECO_LEG + ' h. La route fait moins de manœuvres et garde ton énergie ; l\'heure d\'arrivée affichée est un peu pessimiste.' : 'La route la plus rapide, avec le coût réel des manœuvres.';
   const PL = (state.pace || []).filter(e => Date.now() - e.at < 4 * 86400e3);
-  $('#paceHint').textContent = PL.length ? 'Progression mesurée : ' + PL.map(e => pctTxt(e.p)).join(', ') + '. Facteur appliqué au prochain calcul : ' + pctTxt(paceK()) + ' (borné à ±10 %).' : 'Aucune mesure pour l\'instant : fais le point une heure ou plus après un calcul.';
+  const GK = gameKf(), gTxt = GK !== 1 ? ' Vitesse calée sur la projection du jeu : ' + pctTxt(GK) + ' (depuis ' + clockFmt.format(new Date(state.gameK.at)) + ').' : '';
+  $('#paceHint').textContent = (PL.length ? 'Progression mesurée : ' + PL.map(e => pctTxt(e.p)).join(', ') + '. Facteur appliqué au prochain calcul : ' + pctTxt(paceK()) + ' (borné à ±10 %).' : 'Aucune mesure pour l\'instant : fais le point une heure ou plus après un calcul.') + gTxt;
 }
 $('#routeStyle').addEventListener('change', e => { state.routeStyle = e.target.value; saveState(); showStyle(); });
 $('#paceAuto').addEventListener('change', e => { state.paceAuto = e.target.checked; saveState(); showStyle(); updateDash(); });
@@ -3476,8 +3478,8 @@ function makeCfg() {
   const ml = num(state.minleg);
   const sp = num(state.sailPen);
   calcCoef();
-  const K = racing() ? paceK() : 1, eco = state.routeStyle === 'eco';
-  return { coefBands: coefBands && coefBands.map(b => ({ ...b, k: b.k * K })), paceK: K, manK: eco ? ECO_MAN : 1, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef: coef * K, penalty, minLeg: Math.max(isNaN(ml) || ml < 0 ? 0 : ml, eco ? ECO_LEG : 0), sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
+  const KP = racing() ? paceK() : 1, KG = racing() ? gameKf() : 1, K = Math.max(0.8, Math.min(1.1, KP * KG)), eco = state.routeStyle === 'eco';
+  return { coefBands: coefBands && coefBands.map(b => ({ ...b, k: b.k * K })), paceK: KP, gameK: KG, manK: eco ? ECO_MAN : 1, start, tgt, gate: goalGate(), via: [...(viaGate() && !gatePassed(viaGate(), goalGate(), tgt) ? [viaGate()] : []), ...jvBetween(), ...viaAhead(tgt)], dt, coef: coef * K, penalty, minLeg: Math.max(isNaN(ml) || ml < 0 ? 0 : ml, eco ? ECO_LEG : 0), sailPen: isNaN(sp) || sp < 0 ? 0 : sp, game: state.penMode === 'manual' ? null : { keep: keepSpeed(), solo: COURSE.solo }, E0: energyNow() };
 }
 // La porte « Puis » trop loin pour la prévision : on refait le calcul jusqu'à la première porte seulement.
 function firstOnly(cfg) {
@@ -3864,6 +3866,7 @@ function renderProgs(r) {
     a = e + 1;
   }
   progList = L.slice(0, 15);
+  fillPjH();
   const rc = racing() ? roundCheck(r, progList) : null;
   if (rc) { const d = document.createElement('div'); d.className = 'flagsum' + (rc.bad ? ' chg' : ''); d.textContent = rc.msg; box.append(d); }
   const upEnd = upwindUntil(r);
@@ -3899,7 +3902,7 @@ function lagFactor() {
 }
 let SIM_ROT = 0, SIM_ROT_T0 = 0, SIM_CFG = null;   // rotation du vent (°), à partir de l'heure SIM_ROT_T0, pour tester la tenue des ordres à une prévision un peu fausse
 function simOrders(L, r, f, from, shift, to = L.length - 1, st = null) {
-  const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6, K = racing() ? paceK() : 1;
+  const cfg = { coef: num(state.coef) || 1, coefBands }, dt = 1 / 6, K = racing() ? Math.max(0.8, Math.min(1.1, paceK() * gameKf())) : 1;
   const T = L.map((g, i) => i >= from && i <= to && i > 0 ? g.t0 + shift : g.t0), tEnd = Math.min(L[L.length - 1].t1 + (to === L.length - 1 ? shift : 0), grid.nT - 1);
   let la = st ? st.lat : r.steps[0].lat0, lo = st ? st.lon : r.steps[0].lon0, t = st ? st.t : r.steps[0].t0, k = 0; const tr = [[t, la, lo]];
   // Le jeu fait perdre du temps à chaque virement, empannage ou changement de voile, comme le calcul de la route :
@@ -4916,7 +4919,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '126';
+const VERSION = '127';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5026,6 +5029,8 @@ function measurePace() {
   const i = L.findIndex(x => x.dep === dep); if (i >= 0) L[i] = e; else L.push(e);
   state.pace = L.filter(x => Date.now() - x.at < 4 * 86400e3).slice(-8); saveState();
 }
+// Calage sur la projection du jeu, valable 3 jours.
+function gameKf() { const G = state.gameK; return G && Date.now() - G.at < 3 * 86400e3 ? G.k : 1; }
 function paceK() {
   if (state.paceAuto === false) return 1;
   const L = (state.pace || []).filter(e => Date.now() - e.at < 4 * 86400e3); if (L.length < 2) return 1;
@@ -5155,7 +5160,8 @@ $('#btnIcs').addEventListener('click', async () => {
 });
 /* ---------- Projection du jeu : retard ou avance du bateau sur la route prévue ---------- */
 $('#pjGo').addEventListener('click', () => {
-  const msg = $('#pjMsg'), p = parsePos($('#pjPos').value), h = +$('#pjH').value, r = results[selected];
+  const msg = $('#pjMsg'), p = parsePos($('#pjPos').value), hv = $('#pjH').value, h = hv[0] === 'T' ? (+hv.slice(1) - Date.now()) / 3600e3 : +hv, r = results[selected];
+  $('#pjCal').hidden = true;
   msg.classList.remove('err');
   if (!p) { msg.classList.add('err'); msg.textContent = 'Je ne comprends pas cette position. Exemple : 06°N 38\'37" - 030°W 41\'00"'; return; }
   // Référence : ce que doivent donner les ordres entrés dans le jeu (marges comprises), rejoués avec le vent actuel.
@@ -5179,7 +5185,7 @@ $('#pjGo').addEventListener('click', () => {
   for (let ms = Math.max(P[0][0], T - 12 * 3600e3); ms <= Math.min(P[P.length - 1][0], T + 12 * 3600e3); ms += 60e3) { const q = at(ms), d = hav(p.lat, p.lon, q[0], q[1]); if (d < best) { best = d; tb = ms; } }
   const ref = at(T), gap = hav(p.lat, p.lon, ref[0], ref[1]), lag = (T - tb) / 3600e3, side = best;
   const mins = Math.round(Math.abs(lag) * 60), dur = mins >= 60 ? Math.floor(mins / 60) + ' h ' + String(mins % 60).padStart(2, '0') : mins + ' min';
-  const head = 'À +' + h + ' h (' + clockFmt.format(new Date(T)) + '), le jeu te place ' + Math.round(gap) + ' Mn du point prévu par la route. ';
+  const head = 'À ' + (hv[0] === 'T' ? '' : '+' + h + ' h (') + clockFmt.format(new Date(T)) + (hv[0] === 'T' ? '' : ')') + ', le jeu te place ' + Math.round(gap) + ' Mn du point prévu par la route. ';
   let body;
   if (mins < 15) body = 'Tu es dans les temps : le jeu et la route sont d\'accord.';
   else if (lag > 0) body = 'La route passait à cet endroit vers ' + hourFmt.format(new Date(tb)) + ' : tu as environ ' + dur + ' de retard sur la route.';
@@ -5189,8 +5195,30 @@ $('#pjGo').addEventListener('click', () => {
   const f = (T - now) / (T - now + (T - tb));
   if (lag > 0.25 && f > 0.6) { state.pjLag = { at: now, f }; saveState(); if (r && r.ok) renderProgs(r); body += ' J\'en tiens compte pour les marges autour des bouées (onglet Route, programmations).'; }
   else if (Math.abs(lag) < 0.25) { state.pjLag = null; saveState(); if (r && r.ok) renderProgs(r); }
+  // Écart d'au moins 15 min sur 12 h ou plus : la route peut caler sa vitesse sur celle du jeu (son vent et sa polaire),
+  // pour que les programmations tombent au bon endroit. Le facteur se cumule avec celui déjà appliqué.
+  if (mins >= 15 && h >= 12) {
+    const k = Math.max(0.8, Math.min(1.1, gameKf() * f)), btn = $('#pjCal');
+    pjCalK = k; btn.hidden = false; btn.textContent = 'Caler la vitesse sur le jeu (' + pctTxt(k) + ') et recalculer';
+  }
   msg.textContent = head + body;
 });
+let pjCalK = null;
+$('#pjCal').addEventListener('click', () => {
+  if (pjCalK == null) return;
+  state.gameK = { k: +pjCalK.toFixed(3), at: Date.now() }; saveState(); $('#pjCal').hidden = true;
+  $('#pjMsg').textContent += ' Vitesse calée sur le jeu : ' + pctTxt(pjCalK) + '. Recalcul en cours…';
+  if (typeof showStyle === 'function') showStyle();
+  refreshAll();
+});
+// Liste des points de projection : heures rondes, puis l'heure de chaque programmation à venir.
+function fillPjH() {
+  const sel = $('#pjH'), cur = sel.value, base = [['6', '+6 h'], ['12', '+12 h'], ['24', '+24 h'], ['48', '+48 h'], ['72', '+3 j']], now = Date.now();
+  sel.textContent = '';
+  for (const [v, t] of base) sel.append(new Option(t, v));
+  if (grid) progList.forEach((g, i) => { const ms = atT(g.t0).getTime(); if (i > 0 && ms > now + 3600e3) sel.append(new Option('Programmation ' + (i + 1) + ' — ' + clockFmt.format(new Date(ms)), 'T' + ms)); });
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : '24';
+}
 // Programmations entrées dans le jeu : on garde leurs heures et la route prévue, pour les montrer sur la carte et suivre l'écart.
 const orderText = o => (o.mode === 'ang' ? 'Angle ' + o.val + '° ' + o.side : 'Cap ' + String(o.val).padStart(3, '0') + '°');
 function renderProgsSaved() {
