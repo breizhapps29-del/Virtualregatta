@@ -2019,6 +2019,7 @@ const recover = (E, tws, h) => Math.min(1, E + h * 60 / lerpTab(GAME.rec, tws) /
 // Le découpage du front en secteurs fait varier le résultat de 1 à 10 % d'un calcul à l'autre (essais sur des vents de la Transat).
 // On fait donc plusieurs calculs, secteurs décalés d'un demi-secteur, et on garde le plus rapide : jamais moins bon qu'un seul calcul.
 // En course (un seul départ à calculer), on ajoute deux variantes avec le calcul fin prolongé à 48 h.
+let MID_OFF = false;   // essais : calcul à l'ancienne (vent du début de pas seulement)
 function computeRoute(cfg, samples, depT) {
   const T = (typeof window !== 'undefined' && window.ROUTE_TEST) || null;
   const V = T ? [T] : [{ off: 0 }, { off: 0.5 }].concat(cfg.thorough ? [{ off: 0, fine: 48 }, { off: 0.5, fine: 48 }] : []);
@@ -2075,8 +2076,16 @@ function computeRoute1(cfg, samples, depT) {
       const list = heads.concat([bTg]);
       for (const h of list) {
         const twa = angDiff(h, w.twd);
-        const pk = sailPick(twa, w.tws, p.sail), sail = pk.sail, bs = pk.v * coefAt(cfg, w.tws);
+        const pk = sailPick(twa, w.tws, p.sail), sail = pk.sail;
+        let bs = pk.v * coefAt(cfg, w.tws);
         if (bs < 1) continue;
+        // Vitesse au milieu du pas (vent lu à mi-chemin et à mi-temps) : avec le vent du seul départ du pas, une molle en cours
+        // de pas passait inaperçue et la route était trop optimiste (environ 5 % sur des pas d'une heure, comparé au jeu).
+        if (dt >= 0.5 && !MID_OFF) {
+          const half = bs * dt / 2, ml = p.lat + half * Math.cos(h * D2R) / 60, mo = p.lon + half * Math.sin(h * D2R) / (60 * Math.cos(p.lat * D2R)), wm = samples(ml, mo, p.t + dt / 2);
+          bs = Math.max(sailPick(angDiff(h, wm.twd), wm.tws, sail).v * coefAt(cfg, wm.tws), 0.3);
+          if (bs < 1) continue;
+        }
         const tack = twa > 0 ? 1 : -1;
         const change = p.tack !== 0 && tack !== p.tack;
         // Pas de nouveau changement de bord tant que le bord en cours n'a pas duré minLeg heures.
@@ -3393,6 +3402,9 @@ $('#dDriftGo').addEventListener('click', refreshAll);
 $('#dAutoOk').addEventListener('click', () => { if (state.autoMsg) state.autoMsg.seen = true; saveState(); updateDash(); });
 $('#autoRun').checked = state.autoRun !== false;
 $('#routeStyle').value = state.routeStyle === 'eco' ? 'eco' : 'normal';
+// v125 : la route lit le vent au milieu de chaque pas ; les mesures de progression faites contre les routes d'avant (trop optimistes)
+// fausseraient la correction : on repart de zéro.
+if (state.paceVer !== 2) { state.pace = []; state.paceVer = 2; saveState(); }
 $('#paceAuto').checked = state.paceAuto !== false;
 function showStyle() {
   $('#styleHint').textContent = state.routeStyle === 'eco' ? 'Chaque virement, empannage ou changement de voile compte ' + String(ECO_MAN).replace('.', ',') + ' fois son temps, et un bord dure au moins ' + ECO_LEG + ' h. La route fait moins de manœuvres et garde ton énergie ; l\'heure d\'arrivée affichée est un peu pessimiste.' : 'La route la plus rapide, avec le coût réel des manœuvres.';
@@ -4897,7 +4909,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '124';
+const VERSION = '125';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
