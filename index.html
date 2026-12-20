@@ -305,8 +305,15 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 @media (prefers-reduced-motion:reduce){.tabs button svg{transition:none}}
 
 /* Écran d'accueil (une fois par session) et illustrations des écrans vides */
-#splash{position:fixed;inset:0;z-index:100;background:#060F16 url(splash.webp) 50% 30%/cover no-repeat;display:flex;align-items:flex-end;justify-content:center;padding:0 24px calc(48px + env(safe-area-inset-bottom,0px));transition:opacity .45s ease,visibility .45s}
+#splash{position:fixed;inset:0;z-index:100;background:#060F16 url(intro-poster.webp) 50% 50%/cover no-repeat;display:flex;align-items:flex-end;justify-content:center;padding:0 24px calc(48px + env(safe-area-inset-bottom,0px));transition:opacity .45s ease,visibility .45s}
 #splash.out{opacity:0;visibility:hidden}
+#splash video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#splash::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(4,10,15,.88) 0%,rgba(4,10,15,.35) 32%,rgba(4,10,15,0) 55%);pointer-events:none}
+#splash .splt{position:relative;z-index:1}
+#splash .sprog{position:absolute;left:24px;right:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));height:3px;border-radius:2px;background:rgba(255,255,255,.15);z-index:1;overflow:hidden}
+#splash .sprog::before{content:"";position:absolute;inset:0;background:var(--accent);transform-origin:left;transform:scaleX(0);animation:sprog 4.6s linear forwards}
+@keyframes sprog{to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){#splash .sprog::before{animation:none;transform:scaleX(1)}}
 #splash .splt{display:flex;align-items:center;gap:12px;color:#F3F7FA}
 #splash img{border-radius:12px;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
 #splash b{display:block;font-family:var(--font-display);font-size:1.9rem;line-height:1}
@@ -370,7 +377,7 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 <script src="geo/geo.js"></script>
 </head>
 <body>
-<div id="splash" aria-hidden="true"><div class="splt"><img src="logo-128.png" alt="" width="44" height="44"><div><b>Routage VR</b><span>Routeur pour Virtual Regatta Offshore</span></div></div></div>
+<div id="splash" aria-hidden="true"><video id="splashVid" muted playsinline autoplay preload="auto" poster="intro-poster.webp" src="intro.mp4"></video><i class="sprog"></i><div class="splt"><img src="logo-128.png" alt="" width="44" height="44"><div><b>Routage VR</b><span>Routeur pour Virtual Regatta Offshore</span></div></div></div>
 <script>try { if (sessionStorage.getItem('vr-splash')) document.getElementById('splash').remove(); else sessionStorage.setItem('vr-splash', '1'); } catch (e) {}</script>
 <div class="page">
   <header class="top hero">
@@ -4757,7 +4764,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '115';
+const VERSION = '116';
 const TABS = ['course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5581,10 +5588,21 @@ document.addEventListener('keydown', e => { if ($('#intro').hidden) return; if (
 { let x0 = null; const vp = $('#introVp');
   vp.addEventListener('pointerdown', e => { x0 = e.clientX; });
   vp.addEventListener('pointerup', e => { if (x0 === null) return; const dx = e.clientX - x0; x0 = null; if (dx < -40 && introI < INTRO.length - 1) { introI++; introRender(); } else if (dx > 40 && introI > 0) { introI--; introRender(); } }); }
-try { if (localStorage.getItem('routage-intro-off') !== '1') setTimeout(() => introOpen(false), document.getElementById('splash') ? 1300 : 200); } catch (e) {}
+try { if (localStorage.getItem('routage-intro-off') !== '1') { if (document.getElementById('splash')) addEventListener('splashdone', () => introOpen(false), { once: true }); else setTimeout(() => introOpen(false), 200); } } catch (e) {}
 
-// Écran d'accueil : il s'efface dès que l'appli est prête (au moins 0,7 s pour qu'il ne clignote pas).
-(() => { const sp = document.getElementById('splash'); if (!sp) return; const t0 = performance.now(), go = () => setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }, Math.max(0, 700 - (performance.now() - t0))); if (document.readyState === 'complete') go(); else addEventListener('load', go); setTimeout(() => sp.isConnected && go(), 2500); })();
+// Écran de chargement : le trimaran en vidéo. Il s'efface à la fin de la vidéo (vers 4,6 s), une fois l'appli prête,
+// ou dès qu'on le touche. Sans animation (réglage d'accessibilité) : la première image, 0,7 s.
+(() => { const sp = document.getElementById('splash'); if (!sp) { dispatchEvent(new Event('splashdone')); return; }
+  const v = document.getElementById('splashVid'), still = matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now(), MIN = still ? 700 : 4600;
+  if (still && v) { v.removeAttribute('autoplay'); v.pause(); }
+  let loaded = document.readyState === 'complete', done = false;
+  const end = () => { if (done) return; done = true; sp.classList.add('out'); setTimeout(() => { sp.remove(); dispatchEvent(new Event('splashdone')); }, 450); };
+  const maybe = () => { if (loaded && performance.now() - t0 >= MIN) end(); };
+  if (!loaded) addEventListener('load', () => { loaded = true; maybe(); });
+  setTimeout(maybe, MIN); setTimeout(end, 8000);
+  if (v) { v.addEventListener('ended', () => { loaded = true; end(); }); v.play && v.play().catch(() => {}); }
+  sp.addEventListener('click', end);
+})();
 </script>
 </body>
 </html>
