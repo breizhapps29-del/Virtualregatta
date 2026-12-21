@@ -349,6 +349,21 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
 /* Présentation au premier lancement */
 #intro{position:fixed;inset:0;z-index:90;display:flex;align-items:flex-end;justify-content:center;background:rgba(3,8,12,.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
 #intro[hidden]{display:none}
+#saisie{position:fixed;inset:0;z-index:91;display:flex;align-items:flex-end;justify-content:center;background:rgba(3,8,12,.8);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#saisie[hidden]{display:none}
+@media (min-height:760px) and (min-width:600px){#saisie{align-items:center}}
+.sx-step{color:var(--muted);font-size:.95rem;margin:4px 0 2px}
+.sx-time{font-family:var(--font-display);font-weight:700;font-size:3rem;line-height:1.05;margin:4px 0 10px;color:var(--accent)}
+.sx-lock{display:flex;align-items:center;gap:10px;font-size:1.15rem;margin:0 0 6px}
+.sx-lock b{font-family:var(--font-display);font-weight:600}
+.sx-val{font-family:var(--font-display);font-weight:700;font-size:3.6rem;line-height:1;margin:6px 0 8px}
+.sx-val small{font-size:1.6rem;font-weight:600;margin-left:8px}
+.sx-sub{color:var(--muted);font-size:1rem;line-height:1.4;margin:0 0 14px}
+.sx-warn{background:var(--chg-bg);border:1px solid var(--chg-line);color:var(--chg-fg);border-radius:12px;padding:10px 12px;margin:0 0 12px;line-height:1.4}
+.progopt{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 10px}
+.progopt label{display:flex;flex-direction:column;gap:4px;font-size:.88rem;color:var(--muted)}
+.k.same{opacity:.55}
+.k .tagok{display:inline-block;font-size:.78rem;color:var(--ok-fg,#7ee2a8);border:1px solid currentColor;border-radius:6px;padding:0 6px;margin-left:6px}
 .ibox{position:relative;width:min(560px,100%);max-height:100dvh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:22px 22px 0 0;padding:14px 16px calc(16px + env(safe-area-inset-bottom,0px));box-shadow:0 -20px 50px rgba(0,0,0,.5)}
 @media (min-height:760px) and (min-width:600px){#intro{align-items:center}.ibox{border-radius:22px}}
 .iskip{position:absolute;top:12px;right:12px;z-index:2;background:transparent;border:0;color:var(--muted);padding:8px 10px;min-height:44px}
@@ -721,7 +736,12 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
         <h2>Programmations</h2>
         <div class="panel">
           <p class="hint">À recopier dans le jeu, dans l'ordre, à l'heure indiquée (15 au plus). L'angle au vent garde le bateau au bon angle si le vent tourne ; le cap le garde dans la bonne direction.</p>
+          <div class="progopt">
+            <label>Programmations affichées<select id="progH"><option value="12">12 prochaines heures</option><option value="18">18 prochaines heures</option><option value="24">24 prochaines heures</option><option value="0">Toutes (15 au plus)</option></select></label>
+            <label>Regrouper les petits tronçons<select id="mergeMin"><option value="0">Non</option><option value="2">Si perte &lt; 2 min</option><option value="3">Si perte &lt; 3 min</option><option value="5">Si perte &lt; 5 min</option></select></label>
+          </div>
           <div class="keys" id="progs"></div>
+          <div class="actions"><button id="btnSaisie" type="button" class="primary">Saisir dans le jeu, pas à pas</button></div>
           <div class="actions"><button id="btnProgs" type="button">J'ai entré ces programmations dans le jeu</button>
           <button id="btnUnprogs" type="button" hidden>Je ne suis plus ces programmations (oublier)</button></div>
           <p class="hint" id="progsMsg"></p>
@@ -947,6 +967,13 @@ body{background:radial-gradient(120% 60% at 70% -10%,rgba(95,211,230,.07),transp
   <button type="button" data-tab="reglages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Réglages</button>
   <button type="button" data-tab="resultats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 20V9h6v11M3 20v-7h6M15 20v-5h6v5M2 20h20"/></svg>Résultats</button>
 </nav>
+<div id="saisie" role="dialog" aria-modal="true" aria-labelledby="sxTitle" hidden>
+  <div class="ibox">
+    <button type="button" class="iskip" id="sxClose">Fermer</button>
+    <div id="sxBody"></div>
+    <div class="inav"><button type="button" id="sxPrev">Précédente</button><button type="button" class="primary" id="sxNext">Fait</button></div>
+  </div>
+</div>
 <div id="intro" role="dialog" aria-modal="true" aria-labelledby="introTitle" hidden>
   <div class="ibox">
     <button type="button" class="iskip" id="introSkip">Passer</button>
@@ -3849,7 +3876,8 @@ function renderProgs(r) {
   // Un ordre par tronçon, comme dans le jeu : un cap fixe tant que le cap de la route bouge peu (±4°), un angle au vent fixe tant que
   // l'angle bouge peu (±3°) alors que le cap tourne avec le vent. Au près, l'angle d'abord (une saute de vent ne met jamais face au vent).
   const S = r.steps, L = [];
-  for (let a = 0; a < S.length && L.length < 15;) {
+  const mm = state.mergeMin == null ? 3 : +state.mergeMin, cached = r._prog && r._prog.mm === mm ? r._prog.L : null;
+  for (let a = 0; !cached && a < S.length && L.length < 30;) {
     const h0 = S[a].hdg, sg = Math.sign(S[a].twa) || 1;
     let hMin = 0, hMax = 0, wMin = Math.abs(S[a].twa), wMax = wMin, capOk = true, angOk = true, b = a + 1, lastCap = a, lastAng = a;
     for (; b < S.length; b++) {
@@ -3877,7 +3905,7 @@ function renderProgs(r) {
   // Angle au vent de chaque tronçon « angle » : celui qui, rejoué comme dans le jeu (le cap suit le vent toutes les 10 min),
   // mène au bout du tronçon de la route. La moyenne des angles de la route, lus au début de chaque pas, s'en écartait
   // (jusqu'à 10 Mn en 3 h quand le vent tourne).
-  for (const g of L) if (g.mode === 'ang') {
+  if (!cached) for (const g of L) if (g.mode === 'ang') {
     const A = S[g.a], E = S[g.e + 1] ? { lat: S[g.e + 1].lat0, lon: S[g.e + 1].lon0 } : r.end;
     if (hav(A.lat0, A.lon0, E.lat, E.lon) < 3) continue;
     const base = g.twaAvg; let best = base, bd = Infinity;
@@ -3888,18 +3916,32 @@ function renderProgs(r) {
     }
     g.twaAvg = best;
   }
+  if (!cached && mm > 0) mergeOrders(L, S, r, mm);
+  if (!cached) r._prog = { mm, L: L.map(g => ({ ...g })) };
+  else L.push(...cached.map(g => ({ ...g })));
   progList = L.slice(0, 15);
-  fillPjH();
   const rc = racing() ? roundCheck(r, progList) : null;
+  // Horizon : les programmations lointaines changeront au prochain calcul, inutile de les saisir. On montre les H prochaines heures,
+  // prolongées jusqu'à 1 h après une bouée proche, pour ne jamais couper un contournement en deux.
+  const H = state.progH == null ? 18 : +state.progH, all = progList.length;
+  if (H > 0 && racing()) {
+    let lim = Date.now() + H * 3600e3;
+    for (const t of gateCrossTimes(r)) { const ms = atT(t).getTime(); if (ms > Date.now() && ms < lim + 6 * 3600e3) lim = Math.max(lim, ms + 3600e3); }
+    progList = progList.filter((g, i) => i === 0 || atT(g.t0).getTime() <= lim);
+  }
+  fillPjH();
   if (rc) { const d = document.createElement('div'); d.className = 'flagsum' + (rc.bad ? ' chg' : ''); d.textContent = rc.msg; box.append(d); }
+  // Ce qui change par rapport aux programmations déjà entrées dans le jeu.
+  const df = progDiff(progList); lastDiff = df;
+  if (df) { const d = document.createElement('div'); d.className = 'flagsum' + (df.k < progList.length ? ' chg' : ''); d.textContent = diffText(df, progList); box.append(d); }
   const upEnd = upwindUntil(r);
   if (upEnd != null) {
     const d = document.createElement('div'); d.className = 'flagsum';
     d.textContent = 'Au près jusqu\'à ' + dayFmt.format(atT(upEnd)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(upEnd)) + ' : rentre ces programmations plutôt que des bouées. Au près, ce sont des angles au vent : si le vent tourne, le bateau garde son angle au lieu de se retrouver face au vent. Après, repasse aux bouées.';
     box.append(d);
   }
-  L.forEach((g, i) => {
-    const row = document.createElement('div'); row.className = 'k';
+  progList.forEach((g, i) => {
+    const row = document.createElement('div'); row.className = 'k' + (df && i < df.k ? ' same' : '');
     const a = document.createElement('span'); a.textContent = i ? dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : 'Maintenant';
     if (g.shift) { const m = document.createElement('small'); m.className = 'kn'; m.textContent = '+' + Math.round(g.shift * 60) + ' min de marge'; a.append(document.createElement('br'), m); }
     const b = document.createElement('span');
@@ -3909,9 +3951,75 @@ function renderProgs(r) {
     const s = document.createElement('small'); s.className = 'kn';
     s.textContent = g.mode === 'ang' ? (g.upw ? 'au près : l\'angle, pas le cap (' + cap + ' avec le vent prévu)' : 'le cap tourne avec le vent (' + cap + ' au départ)') + until
       : 'cap fixe (' + ang + ' au départ)' + until;
+    if (df && i < df.k) { const t = document.createElement('span'); t.className = 'tagok'; t.textContent = 'déjà dans le jeu'; b.append(t); }
     b.append(s); row.append(a, b); box.append(row);
   });
-  if (!L.length) box.textContent = 'Aucune programmation.';
+  if (all > progList.length) { const d = document.createElement('p'); d.className = 'hint'; const nx = L[progList.length];
+    d.textContent = (all - progList.length) + ' autre' + (all - progList.length > 1 ? 's' : '') + ' programmation' + (all - progList.length > 1 ? 's' : '') + ' plus tard, à partir de ' + dayFmt.format(atT(nx.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(nx.t0)) + ' : elles changeront avec les prochaines prévisions. Refais un calcul avant cette heure-là (le jeu garde la dernière programmation tant qu\'il n\'en a pas d\'autre).'; box.append(d); }
+  if (!progList.length) box.textContent = 'Aucune programmation.';
+}
+let lastDiff = null;
+// Heures (en heures de la grille) où la route franchit les bouées à venir.
+function gateCrossTimes(r) {
+  const out = [], gates = (viaAhead(target()) || []).filter(g => g.name);
+  for (const g of gates) { const G = gateGeom(g);
+    for (let i = 0; i < r.steps.length; i++) { const s = r.steps[i], b = r.steps[i + 1] ? { lat: r.steps[i + 1].lat0, lon: r.steps[i + 1].lon0 } : r.end;
+      const x = G.cross(s.lat0, s.lon0, b.lat, b.lon); if (x !== null) { out.push(s.t0 + x * (s.t1 - s.t0)); break; } } }
+  return out;
+}
+// Regroupe deux programmations voisines (même bord, même voile) en une seule quand le bateau, rejoué comme dans le jeu,
+// arrive au même endroit à moins de maxMin minutes près. Le plus petit coût d'abord, jamais autour d'une bouée.
+function mergeOrders(L, S, r, maxMin) {
+  // Le coût se mesure toujours contre les programmations d'origine du même intervalle : les regroupements successifs ne s'additionnent pas en douce.
+  const gx = gateCrossTimes(r), memo = new Map(), O = L.map(g => ({ ...g }));
+  const endOf = g => S[g.e + 1] ? { lat: S[g.e + 1].lat0, lon: S[g.e + 1].lon0 } : r.end;
+  const simEnd = (orders, A) => { const tr = simOrders(orders, null, 1, 0, 0, orders.length - 1, { t: A.t0, lat: A.lat0, lon: A.lon0 }); return tr[tr.length - 1]; };
+  const cost = (a, b) => {
+    if (Math.sign(a.twaAvg) !== Math.sign(b.twaAvg) || a.sail !== b.sail) return null;
+    if (gx.some(t => t > a.t0 - 2 && t < b.t1 + 2)) return null;
+    const key = [a.t0, b.t1, a.mode, b.mode, a.twaAvg, b.twaAvg, a.hdg, b.hdg].join('|'); if (memo.has(key)) return memo.get(key);
+    const A = S[a.a], E = endOf(b), dur = b.t1 - a.t0, D = hav(A.lat0, A.lon0, E.lat, E.lon);
+    let res = null;
+    if (D >= 1) {
+      const sub = O.filter(g => g.t0 >= a.t0 - 1e-9 && g.t1 <= b.t1 + 1e-9), v = D / dur, q0 = simEnd(sub.length ? sub : [a, b], A), d0 = hav(q0[1], q0[2], E.lat, E.lon);
+      const m = { t0: a.t0, t1: b.t1, a: a.a, e: b.e, sail: a.sail, upw: a.upw || b.upw };
+      const tw = (a.twaAvg * (a.t1 - a.t0) + b.twaAvg * (b.t1 - b.t0)) / dur, cands = [];
+      if (!m.upw) cands.push({ ...m, mode: 'cap', hdg: bearing(A.lat0, A.lon0, E.lat, E.lon), twaAvg: tw });
+      let bt = null, bd = Infinity;
+      for (let d = -6; d <= 6.001; d += 1) { const x = tw + d; if (Math.sign(x) !== Math.sign(tw) || Math.abs(x) > 178 || Math.abs(x) < 25) continue;
+        const q = simEnd([{ ...m, mode: 'ang', twaAvg: x, hdg: 0 }], A), dd = hav(q[1], q[2], E.lat, E.lon); if (dd < bd) { bd = dd; bt = x; } }
+      if (bt !== null) { const w = windGrid(A.lat0, A.lon0, A.t0); cands.push({ ...m, mode: 'ang', twaAvg: bt, hdg: (w.twd + bt + 360) % 360 }); }
+      for (const c of cands) { const q = simEnd([c], A), lost = (hav(q[1], q[2], E.lat, E.lon) - d0) / v * 60; if (!res || lost < res.lost) res = { c, lost }; }
+    }
+    memo.set(key, res); return res;
+  };
+  for (let pass = 0; pass < 40; pass++) {
+    let bi = -1, bb = null;
+    for (let i = 0; i + 1 < L.length; i++) { const x = cost(L[i], L[i + 1]); if (x && x.lost <= maxMin && (!bb || x.lost < bb.lost)) { bb = x; bi = i; } }
+    if (bi < 0) break;
+    L.splice(bi, 2, bb.c);
+  }
+}
+// Comparaison avec les programmations enregistrées (celles du jeu) : k = nombre de programmations déjà bonnes, del = celles à supprimer.
+function progDiff(list) {
+  const O = state.progs && state.progs.orders; if (!O || !O.length || !list.length || !grid) return null;
+  const now = Date.now(), val = g => g.mode === 'ang' ? Math.round(Math.abs(g.twaAvg)) : Math.round(g.hdg) % 360, side = g => g.twaAvg > 0 ? 'bâbord' : 'tribord';
+  const same = (g, o) => o.mode === g.mode && (g.mode !== 'ang' || o.side === side(g)) && Math.abs(((o.val - val(g) + 540) % 360) - 180) <= 2;
+  let k = 0;
+  for (; k < list.length; k++) {
+    const g = list[k], ms = atT(g.t0).getTime();
+    const o = k === 0 ? [...O].reverse().find(o => o.ms <= now + 60e3) : O.find(o => Math.abs(o.ms - ms) <= 10 * 60e3);
+    if (!o || !same(g, o)) break;
+  }
+  const from = k < list.length ? Math.max(now, atT(list[k].t0).getTime() - 10 * 60e3) : Infinity;
+  return { k, del: O.filter(o => o.ms > now && o.ms >= from) };
+}
+function diffText(df, list) {
+  const n = list.length - df.k, hm = ms => dayFmt.format(new Date(ms)).replace(/\.$/, '') + ' ' + hourFmt.format(new Date(ms));
+  if (!n) return 'Rien à changer : les programmations déjà entrées dans le jeu sont les bonnes.';
+  const del = df.del.length ? 'Dans le jeu, supprime ' + (df.del.length > 1 ? 'tes ' + df.del.length + ' programmations à partir de ' : 'ta programmation de ') + hm(df.del[0].ms) + ', puis entre ' : 'Entre ';
+  return (df.k > 1 ? 'Garde tes programmations jusqu\'à ' + hm(atT(list[df.k - 1].t0).getTime()) + ' (déjà dans le jeu). ' : df.k === 1 ? 'Le réglage actuel du bateau est bon. ' : '')
+    + del + (n > 1 ? 'les ' + n + ' nouvelles' : 'la nouvelle') + ' ci-dessous' + (df.k === 0 ? ', en commençant par le réglage du bateau maintenant' : '') + '.';
 }
 /* ---------- Contournement des bouées : les programmations tiennent-elles si le bateau du jeu va moins vite ? ----------
    Le jeu arrive souvent un peu plus tard que la route (vent, voiles…). Avec des ordres à heure fixe, un virage prévu juste après
@@ -4942,7 +5050,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '128';
+const VERSION = '129';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5267,7 +5375,61 @@ $('#btnProgs').addEventListener('click', () => {
   saveState(); renderPosed(); renderProgsSaved(); updateDash(); drawMap();
   setStatus('Programmations enregistrées : elles sont sur la carte (losanges violets), avec la route prévue.');
 });
-$('#btnUnprogs').addEventListener('click', () => { state.progs = null; saveState(); renderProgsSaved(); updateDash(); drawMap(); });
+$('#btnUnprogs').addEventListener('click', () => { state.progs = null; saveState(); renderProgsSaved(); updateDash(); drawMap(); if (results[selected]) renderResults(); });
+// Réglages de la liste : horizon et regroupement.
+$('#progH').value = String(state.progH == null ? 18 : state.progH);
+$('#mergeMin').value = String(state.mergeMin == null ? 3 : state.mergeMin);
+$('#progH').addEventListener('change', e => { state.progH = +e.target.value; saveState(); if (results[selected] && results[selected].ok) renderResults(); });
+$('#mergeMin').addEventListener('change', e => { state.mergeMin = +e.target.value; saveState(); if (results[selected] && results[selected].ok) renderResults(); });
+/* ---------- Saisie pas à pas : une programmation par écran, dans l'ordre où on la tape dans le jeu ---------- */
+let SX = null;
+function sxSteps() {
+  const L = progList, df = lastDiff, k0 = df ? df.k : 0, st = [];
+  const hm = ms => dayFmt.format(new Date(ms)).replace(/\.$/, '') + ' ' + hourFmt.format(new Date(ms));
+  if (df && df.del.length) st.push({ del: df.del.map(o => hm(o.ms)) });
+  for (let i = k0; i < L.length; i++) st.push({ i, g: L[i] });
+  st.push({ end: true, n: L.length - k0 });
+  return st;
+}
+function sxRender() {
+  const b = $('#sxBody'), st = SX.steps[SX.i]; b.textContent = '';
+  const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; b.append(e); return e; };
+  const nOrd = SX.steps.filter(x => x.g).length, pos = SX.steps.slice(0, SX.i + 1).filter(x => x.g).length;
+  if (st.del) {
+    el('h2', null, 'D\'abord, fais de la place').id = 'sxTitle';
+    el('p', 'sx-warn', 'Dans le jeu, supprime ' + (st.del.length > 1 ? 'ces ' + st.del.length + ' programmations' : 'cette programmation') + ' : ' + st.del.join(', ') + '.');
+    el('p', 'sx-sub', 'Celles d\'avant sont déjà les bonnes : ne les touche pas.');
+  } else if (st.end) {
+    el('h2', null, st.n ? 'C\'est tout !' : 'Rien à saisir').id = 'sxTitle';
+    el('p', 'sx-sub', st.n ? 'Vérifie dans le jeu que le pointillé de la projection suit la route, puis touche « Enregistrer » : l\'appli les affichera sur la carte et suivra ton écart.' : 'Les programmations du jeu sont déjà les bonnes.');
+  } else {
+    const g = st.g, now = st.i === 0;
+    el('div', 'sx-step', now ? 'Réglage du bateau maintenant' + (nOrd > 1 ? ' · ' + pos + ' / ' + nOrd : '') : 'Programmation ' + pos + ' / ' + nOrd).id = 'sxTitle';
+    el('div', 'sx-time', now ? 'Maintenant' : hourFmt.format(atT(g.t0)));
+    if (!now) el('div', 'sx-sub', dayFmt.format(atT(g.t0)).replace(/\.$/, ''));
+    const lk = el('div', 'sx-lock'); const bb = document.createElement('b'); bb.textContent = g.mode === 'ang' ? '🔒 Cadenas fermé' : '🔓 Cadenas ouvert'; lk.append(bb, document.createTextNode(g.mode === 'ang' ? ' — angle au vent' : ' — cap fixe'));
+    const v = el('div', 'sx-val');
+    if (g.mode === 'ang') { v.textContent = Math.round(Math.abs(g.twaAvg)) + '°'; const sm = document.createElement('small'); sm.textContent = g.twaAvg > 0 ? 'bâbord' : 'tribord'; v.append(sm); }
+    else v.textContent = String(Math.round(g.hdg) % 360).padStart(3, '0') + '°';
+    el('p', 'sx-sub', 'Voile : ' + g.sail + (now ? '. Change-le directement sur le bateau, sans programmation.' : '') + (g.mode === 'ang' ? ' · cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '° au départ' : ''));
+  }
+  $('#sxPrev').disabled = SX.i === 0;
+  $('#sxNext').textContent = st.end ? (st.n ? 'Enregistrer' : 'Fermer') : st.del ? 'C\'est fait' : 'Fait';
+}
+function sxOpen() {
+  const r = results[selected]; if (!r || !r.ok || !progList.length) { setStatus('Calcule d\'abord une route : les programmations viennent d\'elle.'); return; }
+  SX = { i: 0, steps: sxSteps() }; $('#saisie').hidden = false; sxRender(); $('#sxNext').focus();
+}
+function sxClose() { $('#saisie').hidden = true; SX = null; }
+$('#btnSaisie').addEventListener('click', sxOpen);
+$('#sxClose').addEventListener('click', sxClose);
+$('#sxPrev').addEventListener('click', () => { if (SX && SX.i > 0) { SX.i--; sxRender(); } });
+$('#sxNext').addEventListener('click', () => {
+  if (!SX) return; const st = SX.steps[SX.i];
+  if (st.end) { if (st.n) $('#btnProgs').click(); sxClose(); if (results[selected]) renderResults(); return; }
+  SX.i++; sxRender();
+});
+document.addEventListener('keydown', e => { if (SX && e.key === 'Escape') sxClose(); });
 // Bouées changées dans le jeu (une autre appli, ou à la main) : l'appli ne doit plus croire que le bateau suit les anciennes.
 $('#btnUnposed').addEventListener('click', () => {
   state.posed = null; results.forEach(x => { delete x.change; delete x.keep; delete x.posedNow; });
