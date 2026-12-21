@@ -2891,8 +2891,8 @@ async function readShot(file, say) {
 $('#btnShot').addEventListener('click', () => $('#shotFile').click());
 try { const v = localStorage.getItem('routage-shotgo'); if (v !== null) $('#shotGo').checked = v === '1'; } catch (e) {}
 $('#shotGo').addEventListener('change', () => { try { localStorage.setItem('routage-shotgo', $('#shotGo').checked ? '1' : '0'); } catch (e) {} });
-$('#shotFile').addEventListener('change', async ev => {
-  const files = [...ev.target.files]; ev.target.value = ''; if (!files.length) return;
+$('#shotFile').addEventListener('change', ev => { const files = [...ev.target.files]; ev.target.value = ''; if (files.length) readShotFiles(files); });
+async function readShotFiles(files, shared) {
   const msg = $('#shotMsg'), say = t => { msg.classList.remove('err', 'alert'); msg.textContent = t; }, btn = $('#btnShot');
   btn.disabled = true;
   try {
@@ -2944,13 +2944,35 @@ $('#shotFile').addEventListener('change', async ev => {
       else if (r.keep) v = 'Garde tes bouées : rien à changer dans le jeu.';
       else if (r.change) v = 'Change tes bouées (' + (r.change.pinch ? 'tes bouées te font serrer le vent à ' + r.change.pinchA + '°' : fmtDur(r.change.gain) + ' de gagné') + '). ' + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.');
       else v = 'Route à jour. ' + (fs ? fs.textContent : 'Pose les bouées de l\'onglet Route, puis touche « J\'ai posé ces bouées ».');
+      if (r && r.ok && !state.posed && lastDiff) v = 'Route à jour. ' + diffText(lastDiff, progList);
+      else if (r && r.ok && !state.posed && !r.change && !r.keep) v = 'Route à jour : ' + progList.length + ' programmation' + (progList.length > 1 ? 's' : '') + ' à entrer (onglet Route, « Saisir dans le jeu, pas à pas »).';
       say(readTxt + ' ' + v + ' Vérifie la position avec le jeu.');
       if (r && r.change) msg.classList.add('alert');
+      // Capture partagée : on enchaîne sur la saisie quand des programmations changent.
+      if (shared && r && r.ok && !state.posed && progList.length && (!lastDiff || lastDiff.k < progList.length)) { showTab('route'); setTimeout(sxOpen, 300); }
     }
   } catch (e) {
     msg.classList.add('err'); msg.textContent = /chargement|fetch|network|load/i.test(e.message) ? 'Le lecteur de texte n\'a pas pu se charger : il faut du réseau la première fois.' : 'Lecture impossible : ' + e.message + '. Choisis la capture depuis « Fichiers » ou la Galerie plutôt que Google Photos, et envoie-la-moi si ça persiste.';
   } finally { btn.disabled = false; }
-});
+}
+// Capture reçue par le menu Partager d'Android : le service worker l'a gardée, on la lit comme une capture choisie à la main.
+const SHARED = /[?&]share=1/.test(location.search);
+async function takeShared() {
+  if (!SHARED) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const c = await caches.open('routage-share'), ks = await c.keys(), files = [];
+    for (const k of ks) { const r = await c.match(k), b = await r.blob(); files.push(new File([b], decodeURIComponent(r.headers.get('x-name') || 'capture.png'), { type: b.type || 'image/png', lastModified: +r.headers.get('x-lm') || Date.now() })); await c.delete(k); }
+    if (!files.length) { setStatus('Aucune image reçue : partage une capture d\'écran du jeu.'); return; }
+    showTab('course'); await readShotFiles(files, true);
+  } catch (e) { setStatus('Capture partagée illisible : ' + e.message); }
+}
+// Raccourcis de l'icône (appui long) : ouvrir directement un onglet.
+function openFromUrl() {
+  const m = /[?&]tab=(\w+)/.exec(location.search);
+  if (m && TABS.includes(m[1])) { history.replaceState(null, '', location.pathname); showTab(m[1]); }
+  takeShared();
+}
 
 /* ---------- Chrono de la tentative ---------- */
 const raceMs = () => { const ms = Date.parse(state.raceStart); return isNaN(ms) ? null : ms; };
@@ -5050,7 +5072,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '129';
+const VERSION = '130';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5789,7 +5811,8 @@ function updateBridge(pc) {
   else if (r.change) { V.classList.add('chg'); vt.textContent = r.change.cover && r.change.gain < (r.change.min || KEEP_GAIN) ? 'Ajoute des bouées' : 'Change tes bouées'; const fs = [...document.querySelectorAll('#flags .flagsum')].pop(); vs.textContent = (r.change.cover ? 'Tes bouées s\'arrêtent avant ton retour de ' + hourFmt.format(new Date(r.change.cover)) + '. ' : '') + (r.change.gain >= (r.change.min || KEEP_GAIN) ? fmtDur(r.change.gain) + ' de gagné. ' : '') + (r.change.pinch ? 'Tes bouées te font serrer le vent à ' + r.change.pinchA + '°. ' : '') + (fs ? fs.textContent : 'La liste est dans l\'onglet Route.'); ico.setAttribute('d', 'M4 12h14M13 6l6 6-6 6'); }
   else if ((r.keep || r.posedNow) && awayUntil() && eta && eta < awayUntil()) { V.classList.add('chg'); vt.textContent = 'Ajoute des bouées'; vs.textContent = 'Tes bouées s\'arrêtent à ' + hourFmt.format(new Date(eta)) + ', avant ton retour de ' + hourFmt.format(new Date(awayUntil())) + '. Mets la route à jour.'; ico.setAttribute('d', 'M12 7v6M12 16.5v.5'); }
   else if (r.keep || r.posedNow) { V.classList.add('ok'); vt.textContent = r.keep ? 'Garde tes bouées' : 'Bouées à jour'; vs.textContent = eta ? 'Elles tiennent jusqu\'à ' + clockFmt.format(new Date(eta)) + '.' : 'Rien à changer dans le jeu.'; ico.setAttribute('d', 'M4 12.5l5 5L20 6.5'); }
-  else { vt.textContent = 'Route à jour'; vs.textContent = 'Pose les bouées de l\'onglet Route, puis touche « J\'ai posé ces bouées ».'; ico.setAttribute('d', 'M6 21V4M6 4h11l-3 4 3 4H6'); }
+  else if (!state.posed && lastDiff && r.ok) { const nn = progList.length - lastDiff.k; V.classList.add(nn ? 'chg' : 'ok'); vt.textContent = nn ? nn + ' programmation' + (nn > 1 ? 's' : '') + ' à changer' : 'Programmations à jour'; vs.textContent = diffText(lastDiff, progList) + (nn ? ' Onglet Route → « Saisir dans le jeu, pas à pas ».' : ''); ico.setAttribute('d', nn ? 'M6 21V4M6 4h11l-3 4 3 4H6' : 'M4 12.5l5 5L20 6.5'); }
+  else { vt.textContent = 'Route à jour'; vs.textContent = 'Entre les programmations de l\'onglet Route (« Saisir dans le jeu, pas à pas »), ou pose ses bouées puis touche « J\'ai posé ces bouées ».'; ico.setAttribute('d', 'M6 21V4M6 4h11l-3 4 3 4H6'); }
   // Voile auto : là où deux voiles se valent dans du vent fort, le jeu en changerait sans arrêt et viderait l'énergie.
   const sw = sailFlipRisk(r), swEl = $('#dSailWarn'); swEl.hidden = !sw;
   if (sw) $('#dSailWarnS').textContent = (sw.t0 <= now + 600e3 ? 'Jusqu\'à ' + hourFmt.format(new Date(sw.t1)) : 'De ' + clockFmt.format(new Date(sw.t0)) + ' à ' + hourFmt.format(new Date(sw.t1)))
@@ -6050,11 +6073,11 @@ document.addEventListener('keydown', e => { if ($('#intro').hidden) return; if (
 { let x0 = null; const vp = $('#introVp');
   vp.addEventListener('pointerdown', e => { x0 = e.clientX; });
   vp.addEventListener('pointerup', e => { if (x0 === null) return; const dx = e.clientX - x0; x0 = null; if (dx < -40 && introI < INTRO.length - 1) { introI++; introRender(); } else if (dx > 40 && introI > 0) { introI--; introRender(); } }); }
-try { if (localStorage.getItem('routage-intro-off') !== '1') { if (document.getElementById('splash')) addEventListener('splashdone', () => introOpen(false), { once: true }); else setTimeout(() => introOpen(false), 200); } } catch (e) {}
+try { if (!SHARED && !/[?&]tab=/.test(location.search) && localStorage.getItem('routage-intro-off') !== '1') { if (document.getElementById('splash')) addEventListener('splashdone', () => introOpen(false), { once: true }); else setTimeout(() => introOpen(false), 200); } } catch (e) {}
 
 // Écran de chargement : le trimaran en vidéo. Il s'efface à la fin de la vidéo (vers 4,6 s), une fois l'appli prête,
 // ou dès qu'on le touche. Sans animation (réglage d'accessibilité) : la première image, 0,7 s.
-(() => { const sp = document.getElementById('splash'); if (!sp) { dispatchEvent(new Event('splashdone')); return; }
+(() => { const sp = document.getElementById('splash'); if (sp && (SHARED || /[?&]tab=/.test(location.search))) sp.remove(); if (!document.getElementById('splash')) { dispatchEvent(new Event('splashdone')); setTimeout(openFromUrl, 400); return; }
   const v = document.getElementById('splashVid'), still = matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now(), MIN = still ? 700 : 4600;
   if (still && v) { v.removeAttribute('autoplay'); v.pause(); }
   let loaded = document.readyState === 'complete', done = false;
