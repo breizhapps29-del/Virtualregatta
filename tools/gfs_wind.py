@@ -8,6 +8,9 @@ dépôt public de la NOAA (AWS), télécharge seulement le vent à 10 m (UGRD/VG
   <run>/f/<lat>_<lon>.bin.gz  tuiles de 10° x 10° à 0,25° (41 x 41 points), échéances 0-120 h, chaque heure
   manifest.json            description des fichiers et heure de la prévision
 
+Deux zones, tirées du même téléchargement : l'Atlantique à la racine de la branche, et la mer de Tasman (Sydney-Hobart)
+dans le dossier aus/ (même format, son propre manifest.json).
+
 Valeurs : entiers 16 bits petit-boutiste, en dixièmes de nœud, ordre [échéance][u puis v][latitude croissante][longitude croissante].
 u et v sont les composantes du vent vers lequel il souffle (convention météo des fichiers GRIB : u vers l'est, v vers le nord).
 
@@ -30,6 +33,8 @@ import requests
 BASE = 'https://noaa-gfs-bdp-pds.s3.amazonaws.com'
 KN = 1.943844
 LAT0, LAT1, LON0, LON1 = -70, 70, -85, 25          # Atlantique : Transat, Route du Rhum, retour du Jules Verne
+# Zones publiées : (dossier, lat0, lat1, lon0, lon1). Bornes multiples de 10 (tuiles de 10°).
+AREAS = [('', LAT0, LAT1, LON0, LON1), ('aus', -50, -30, 140, 160)]   # aus : Sydney-Hobart (mer de Tasman, détroit de Bass)
 HOURS = list(range(0, 121)) + list(range(123, 385, 3))
 FINE_H = 120                                       # tuiles fines : 0 à 120 h (5 jours)
 TILE = 10
@@ -83,10 +88,13 @@ def ranges(run, fh):
     return out
 
 
-lats = np.arange(LAT0, LAT1 + 1e-9, 0.25)
-lons = np.arange(LON0, LON1 + 1e-9, 0.25)
-II = np.round((90 - lats) / 0.25).astype(int)
-JJ = np.round((lons % 360) / 0.25).astype(int) % 1440
+def idx(la0, la1, lo0, lo1):
+    lats = np.arange(la0, la1 + 1e-9, 0.25)
+    lons = np.arange(lo0, lo1 + 1e-9, 0.25)
+    return np.round((90 - lats) / 0.25).astype(int), np.round((lons % 360) / 0.25).astype(int) % 1440
+
+
+IDX = [idx(*a[1:]) for a in AREAS]
 
 
 def field(run, fh, var, rg, scale=KN * 10):
@@ -103,8 +111,7 @@ def field(run, fh, var, rg, scale=KN * 10):
         os.unlink(name)
     if a.shape != (721, 1440):
         raise RuntimeError(f'grille inattendue {a.shape} pour {var} f{fh:03d}')
-    sub = a[np.ix_(II, JJ)] * scale
-    return np.clip(np.round(sub), -32767, 32767).astype('<i2')
+    return [np.clip(np.round(a[np.ix_(I, J)] * scale), -32767, 32767).astype('<i2') for I, J in IDX]
 
 
 def one(run, fh):
@@ -128,29 +135,47 @@ def main():
     run = latest_run()
     rid = run.strftime('%Y%m%d%H')
     gh_out = os.environ.get('GITHUB_OUTPUT')
-    if prev.get('id') == rid and not os.environ.get('FORCE'):
+    # Republier aussi quand une zone récente n'a pas encore son manifeste (première publication de la zone).
+    missing = [a[0] for a in AREAS[1:] if not os.path.exists(os.path.join(out, a[0], 'manifest.json'))]
+    if prev.get('id') == rid and not os.environ.get('FORCE') and not missing:
         print('Prévision', rid, 'déjà publiée.')
         if gh_out:
             open(gh_out, 'a').write('new=false\n')
         return
     print('Prévision', rid)
-    nLa, nLo = len(lats), len(lons)
-    data = np.zeros((len(HOURS), 2, nLa, nLo), dtype='<i2')
     PH = [h for h in HOURS if h % 3 == 0]
-    pres = np.zeros((len(PH), nLa, nLo), dtype='<i2')
+    data = [np.zeros((len(HOURS), 2, len(I), len(J)), dtype='<i2') for I, J in IDX]
+    pres = [np.zeros((len(PH), len(I), len(J)), dtype='<i2') for I, J in IDX]
     pres_ok = True
     t = time.time()
     with cf.ThreadPoolExecutor(8) as ex:
         for fh, u, v, p in ex.map(lambda h: one(run, h), HOURS):
             k = HOURS.index(fh)
-            data[k, 0], data[k, 1] = u, v
+            for z in range(len(AREAS)):
+                data[z][k, 0], data[z][k, 1] = u[z], v[z]
             if fh % 3 == 0:
                 if p is None:
                     pres_ok = False
                 else:
-                    pres[PH.index(fh)] = p
+                    for z in range(len(AREAS)):
+                        pres[z][PH.index(fh)] = p[z]
     print(f'{len(HOURS)} échéances en {time.time() - t:.0f} s')
+    for z, (sub, la0, la1, lo0, lo1) in enumerate(AREAS):
+        zout = os.path.join(out, sub) if sub else out
+        os.makedirs(zout, exist_ok=True)
+        zprev = prev
+        if sub:
+            try:
+                zprev = json.load(open(os.path.join(zout, 'manifest.json')))
+            except Exception:
+                zprev = {}
+        publish(run, rid, zout, zprev, data[z], pres[z] if pres_ok else None, PH, la0, la1, lo0, lo1)
+    if gh_out:
+        open(gh_out, 'a').write('new=true\n')
 
+
+def publish(run, rid, out, prev, data, pres, PH, LAT0, LAT1, LON0, LON1):
+    pres_ok = pres is not None
     base = os.path.join(out, rid)
     os.makedirs(os.path.join(base, 'f'), exist_ok=True)
     coarse = data[:, :, ::4, ::4]
@@ -205,9 +230,7 @@ def main():
     man['runs'] = runs
     json.dump(man, open(os.path.join(out, 'manifest.json'), 'w'))
     size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(out) for f in fs)
-    print(f'{len(tiles)} tuiles, {size / 1e6:.1f} Mo au total')
-    if gh_out:
-        open(gh_out, 'a').write('new=true\n')
+    print(f'{out} : {len(tiles)} tuiles, {size / 1e6:.1f} Mo au total')
 
 
 if __name__ == '__main__':
