@@ -2736,6 +2736,10 @@ function setStatus(m, err) { const el = $('#status'); el.textContent = m; el.cla
 
 const FIELDS = ['next', 'energy', 'penMode', 'penSpeed', 'sailPen', 'ice', 'coef', 'pen', 'dt', 'tlat', 'tlon', 'cTws', 'cTwa', 'cBs', 'slat', 'slon', 'minleg', 'nflags', 'fh', 'raceStart'];
 const racing = () => state.mode === 'race';
+// Programmations : en course, et aussi avant un départ à heure fixe (on peut les entrer dans le jeu avant le coup de canon).
+const progOK = () => racing() || !!COURSE.fixedStart;
+// Avant le départ, le premier réglage n'est pas « maintenant » mais au coup de canon.
+const preStart = t => atT(t).getTime() > Date.now() + 10 * 60e3;
 function updateStart() {
   const la = parseCoord(state.slat), lo = parseCoord(state.slon);
   START = racing() && !isNaN(la) && !isNaN(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? { lat: la, lon: lo } : OUESSANT;
@@ -3988,12 +3992,12 @@ function renderProgs(r) {
   if (!cached) r._prog = { mm, L: L.map(g => ({ ...g })) };
   else L.push(...cached.map(g => ({ ...g })));
   progList = L.slice(0, 15);
-  const rc = racing() ? roundCheck(r, progList) : null;
+  const rc = progOK() ? roundCheck(r, progList) : null;
   // Horizon : les programmations lointaines changeront au prochain calcul, inutile de les saisir. On montre les H prochaines heures,
   // prolongées jusqu'à 1 h après une bouée proche, pour ne jamais couper un contournement en deux.
   const H = state.progH == null ? 18 : +state.progH, all = progList.length;
-  if (H > 0 && racing()) {
-    let lim = Date.now() + H * 3600e3;
+  if (H > 0 && progOK()) {
+    let lim = Math.max(Date.now(), atT(r.depT).getTime()) + H * 3600e3;
     for (const t of gateCrossTimes(r)) { const ms = atT(t).getTime(); if (ms > Date.now() && ms < lim + 6 * 3600e3) lim = Math.max(lim, ms + 3600e3); }
     progList = progList.filter((g, i) => i === 0 || atT(g.t0).getTime() <= lim);
   }
@@ -4010,7 +4014,7 @@ function renderProgs(r) {
   }
   progList.forEach((g, i) => {
     const row = document.createElement('div'); row.className = 'k' + (df && i < df.k ? ' same' : '');
-    const a = document.createElement('span'); a.textContent = i ? dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : 'Maintenant';
+    const a = document.createElement('span'); a.textContent = i ? dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : preStart(g.t0) ? 'Départ ' + dayFmt.format(atT(g.t0)).replace(/\.$/, '') + ' ' + hourFmt.format(atT(g.t0)) : 'Maintenant';
     if (g.shift) { const m = document.createElement('small'); m.className = 'kn'; m.textContent = '+' + Math.round(g.shift * 60) + ' min de marge'; a.append(document.createElement('br'), m); }
     const b = document.createElement('span');
     const ang = 'angle ' + Math.round(Math.abs(g.twaAvg)) + '° ' + (g.twaAvg > 0 ? 'bâbord' : 'tribord'), cap = 'cap ' + String(Math.round(g.hdg) % 360).padStart(3, '0') + '°';
@@ -4783,7 +4787,7 @@ function drawMap() {
     gline(plan.map(q => [q[1], q[2]])); c.stroke(); c.globalAlpha = 1;
   }
   // Programmations enregistrées : un losange violet à l'endroit prévu de chaque changement d'ordre.
-  const PG = racing() && state.progs && !(state.posed && state.posed.flags && state.posed.flags.length) ? state.progs : null;
+  const PG = progOK() && state.progs && !(state.posed && state.posed.flags && state.posed.flags.length) ? state.progs : null;
   const progAt = ms => { const P = PG.pts; if (!P || P.length < 2 || ms < P[0][0] || ms > P[P.length - 1][0]) return null;
     let i = 1; while (i < P.length - 1 && P[i][0] < ms) i++; const a = P[i - 1], b = P[i], f = (ms - a[0]) / Math.max(1, b[0] - a[0]);
     return [a[1] + (b[1] - a[1]) * f, a[2] + normLon(b[2] - a[2]) * f]; };
@@ -4808,7 +4812,7 @@ function drawMap() {
     });
     // En course : les points où changer de programmation (losanges violets creux), sinon les manœuvres clés.
     // Si des programmations sont enregistrées, ce sont elles qui s'affichent (losanges pleins, plus haut).
-    const showProg = racing() && progList.length > 1 && !PG;
+    const showProg = progOK() && progList.length > 1 && !PG;
     if (showProg) {
       const vio = theme === 'night' ? '#C9A2FF' : '#7A3FC4';
       progList.forEach((g, i) => {
@@ -4883,12 +4887,12 @@ function drawMap() {
   const posTxt = (la, lo) => fmtDM(la, 'N', 'S') + ', ' + fmtDM(lo, 'E', 'O');
   posed.forEach((f, i) => { const [x, y] = XY(f.lat, uw(f.lon)); flag(x, y, '#E0453A', String(i + 1), '#FFFFFF'); flagsDrawn.push([x, y, String(i + 1)]);
     mapHits.push({ x, y: y - 14, r: 16, text: 'Bouée posée ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', passage prévu ' + clockFmt.format(new Date(f.ms)) + '.' }); });
-  if (showRoute && !PG) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), String(i + 1), col('--accent-fg')); flagsDrawn.push([x, y, String(i + 1)]);
+  if (showRoute && !PG && !(!racing() && progOK() && progList.length > 1)) flagList.forEach((f, i) => { if (f.posed || posed.some(p => near(p, f))) return; const [x, y] = XY(f.lat, f.lon); flag(x, y, col('--accent'), String(i + 1), col('--accent-fg')); flagsDrawn.push([x, y, String(i + 1)]);
     const from = i ? flagList[i - 1] : START;
     mapHits.push({ x, y: y - 14, r: 16, text: 'Bouée à poser ' + (i + 1) + ' : ' + posTxt(f.lat, f.lon) + ', vers ' + clockFmt.format(atT(f.t)) + '. Cap ' + Math.round(bearing(from.lat, from.lon, f.lat, f.lon)) % 360 + '°, ' + Math.round(hav(from.lat, from.lon, f.lat, f.lon)) + ' Mn depuis ' + (i ? 'la bouée ' + i : 'le bateau') + '.' }); });
   // Prochaine bouée : anneau ambré et fiche en haut à gauche de la carte (heure, cap et distance depuis le bateau).
   const hud = $('#mapHud'), ahead = racing() ? (posedAhead() || []) : [];
-  const nb = ahead.length ? { lat: ahead[0].lat, lon: uw(ahead[0].lon), ms: ahead[0].ms, n: (state.posed.flags.indexOf(ahead[0]) + 1) || 1, posed: true } : showRoute && !PG && flagList.length && START !== OUESSANT ? { lat: flagList[0].lat, lon: flagList[0].lon, ms: atT(flagList[0].t).getTime(), n: 1, posed: false } : null;
+  const nb = ahead.length ? { lat: ahead[0].lat, lon: uw(ahead[0].lon), ms: ahead[0].ms, n: (state.posed.flags.indexOf(ahead[0]) + 1) || 1, posed: true } : showRoute && !PG && !(!racing() && progOK() && progList.length > 1) && flagList.length && START !== OUESSANT ? { lat: flagList[0].lat, lon: flagList[0].lon, ms: atT(flagList[0].t).getTime(), n: 1, posed: false } : null;
   if (nb) {
     const [x, y] = XY(nb.lat, nb.lon); c.strokeStyle = col('--accent'); c.lineWidth = 2.5; c.beginPath(); c.arc(x, y, 13, 0, 7); c.stroke();
     c.globalAlpha = 0.35; c.lineWidth = 6; c.beginPath(); c.arc(x, y, 19, 0, 7); c.stroke(); c.globalAlpha = 1;
@@ -5118,7 +5122,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '133';
+const VERSION = '134';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
@@ -5472,9 +5476,10 @@ function sxRender() {
     el('p', 'sx-sub', st.n ? 'Vérifie dans le jeu que le pointillé de la projection suit la route, puis touche « Enregistrer » : l\'appli les affichera sur la carte et suivra ton écart.' : 'Les programmations du jeu sont déjà les bonnes.');
   } else {
     const g = st.g, now = st.i === 0;
-    el('div', 'sx-step', now ? 'Réglage du bateau maintenant' + (nOrd > 1 ? ' · ' + pos + ' / ' + nOrd : '') : 'Programmation ' + pos + ' / ' + nOrd).id = 'sxTitle';
-    el('div', 'sx-time', now ? 'Maintenant' : hourFmt.format(atT(g.t0)));
-    if (!now) el('div', 'sx-sub', dayFmt.format(atT(g.t0)).replace(/\.$/, ''));
+    const pre = now && preStart(g.t0);
+    el('div', 'sx-step', pre ? 'Réglage du bateau au départ' + (nOrd > 1 ? ' · ' + pos + ' / ' + nOrd : '') : now ? 'Réglage du bateau maintenant' + (nOrd > 1 ? ' · ' + pos + ' / ' + nOrd : '') : 'Programmation ' + pos + ' / ' + nOrd).id = 'sxTitle';
+    el('div', 'sx-time', now && !pre ? 'Maintenant' : hourFmt.format(atT(g.t0)));
+    if (!now || pre) el('div', 'sx-sub', dayFmt.format(atT(g.t0)).replace(/\.$/, ''));
     const lk = el('div', 'sx-lock'); const bb = document.createElement('b'); bb.textContent = g.mode === 'ang' ? '🔒 Cadenas fermé' : '🔓 Cadenas ouvert'; lk.append(bb, document.createTextNode(g.mode === 'ang' ? ' — angle au vent' : ' — cap fixe'));
     const v = el('div', 'sx-val');
     if (g.mode === 'ang') { v.textContent = Math.round(Math.abs(g.twaAvg)) + '°'; const sm = document.createElement('small'); sm.textContent = g.twaAvg > 0 ? 'bâbord' : 'tribord'; v.append(sm); }
