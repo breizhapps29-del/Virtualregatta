@@ -2766,7 +2766,11 @@ document.querySelectorAll('#boatOpts [data-opt]').forEach(c => c.addEventListene
   drawMap();
 }));
 function readSettings() { FIELDS.forEach(k => { state[k] = $('#' + k).value; }); state.preset = $('#preset').value; state.mode = $('#mode').value; saveState(); applyIce(); updateStart(); }
-function fillSettings() { FIELDS.forEach(k => { $('#' + k).value = state[k]; }); $('#preset').value = state.preset; $('#mode').value = state.mode; applyIce(); updateStart(); }
+function fillSettings() {
+  // Destination enregistrée qui n'existe plus dans la liste (arrivée déplacée par une mise à jour) : on reprend l'arrivée de la course.
+  // Sans ça, « Je vais vers » restait vide et le vent était demandé au service de secours, vers un point hors de la course.
+  if (state.preset && ![...$('#preset').options].some(o => o.value === state.preset)) { state.preset = COURSE.defPreset; try { saveState(); } catch (e) {} }
+  FIELDS.forEach(k => { $('#' + k).value = state[k]; }); $('#preset').value = state.preset; $('#mode').value = state.mode; applyIce(); updateStart(); }
 // Limite des glaces saisie dans Réglages, une ligne par point ; vide = limite approximative par défaut.
 function applyIce() {
   const el = $('#iceStatus'), lines = String(state.ice || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -5114,7 +5118,7 @@ $('#tsl').addEventListener('pointerdown', stopAnim);
 })();
 
 /* ---------- Onglets ---------- */
-const VERSION = '132';
+const VERSION = '133';
 const TABS = ['courses', 'course', 'carte', 'route', 'reglages', 'resultats', 'aide'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'course';
